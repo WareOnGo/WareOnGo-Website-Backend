@@ -11,6 +11,63 @@ const {serializeImage}=contract;
 const ids=rows=>select(rows).map(row=>row.id);
 const change=(row,assessment)=>({...row,websiteAssessment:{...row.websiteAssessment,...assessment}});
 
+test('browser-incompatible approved originals need a usable variant before entering either gallery or bucket',()=>{
+  for(const suffix of ['heic','heif','tif','tiff','pdf','mp4']) {
+    const row={...imageRow(1),imageUrl:`https://fixture.r2.dev/photo.${suffix}`,webpUrl:null};
+    assert.equal(gallery.hasWebsiteImages([row]),false,suffix);
+    assert.deepEqual(select([row]),[],suffix);
+    assert.equal(gallery.hasWebsiteImages([{...row,webpUrl:'https://fixture.r2.dev/photo.webp'}]),true,suffix);
+  }
+  for(const url of ['https://unknown.example/no-extension','https://fixture.r2.dev/bad%zz.jpg']) {
+    assert.equal(gallery.hasWebsiteImages([{...imageRow(1),imageUrl:url,webpUrl:null}]),false,url);
+  }
+  assert.equal(gallery.hasWebsiteImages([{...imageRow(1),imageUrl:'https://fixture.r2.dev/photo.JPG?size=large',webpUrl:null}]),true);
+  assert.equal(gallery.hasWebsiteImages([{...imageRow(1),imageUrl:'https://res.cloudinary.com/photo',webpUrl:null}]),true);
+});
+
+test('malformed review metadata withholds only that image instead of breaking all ranking',()=>{
+  const row=imageRow(2);
+  const override={decision:'ALLOW',sourceSha256:row.websiteAssessment.sourceSha256,reviewedBy:'staff',
+    reviewedAt:{toString:null},reason:'Reviewed'};
+  const badRows=[{...row,websiteOverride:override},change(row,{sourceSha256:{toString:null}}),change(row,{model:{toString:null}})];
+  for(const bad of badRows) {
+    assert.equal(gallery.hasWebsiteImages([bad]),false);
+    assert.deepEqual(ids([bad,imageRow(1)]),[1]);
+  }
+});
+
+test('bucket eligibility shares the gallery gate, including sparse T3 photos and manual overrides',()=>{
+  const allowed=imageRow(1),weak=imageRow(2,'OUTDOOR','T3');
+  const blocked=imageRow(3,'INDOOR','T1',{websiteDecision:'BLOCK'});
+  const override={decision:'ALLOW',sourceSha256:blocked.websiteAssessment.sourceSha256,reviewedBy:'staff',
+    reviewedAt:'2026-09-25T14:00:00Z',reason:'Reviewed'};
+  for(const [rows,expected] of [
+    [[],false],[[allowed],true],[[weak],true],[[blocked],false],
+    [[imageRow(4,'DOCUMENT'),imageRow(5,'UNKNOWN')],false],
+    [[change(imageRow(6),{reasons:['CONTACT_NUMBER']})],false],
+    [[change(imageRow(7),{reasons:['SATELLITE_IMAGERY']})],false],
+    [[imageRow(8,'INDOOR','T1',{websiteStatus:'PENDING'})],false],
+    [[imageRow(9,'INDOOR','UNUSABLE')],false],
+    [[{...blocked,websiteOverride:override}],true],
+    [[{...blocked,websiteOverride:{...override,sourceSha256:'stale'}}],false],
+    [[blocked,weak],true],
+  ]) {
+    assert.equal(gallery.hasWebsiteImages(rows),expected);
+    assert.equal(select(rows).length>0,expected);
+  }
+});
+
+test('bucket lookup deduplicates current shared memberships and ignores rejected images',async()=>{
+  const rows=[{...imageRow(1),warehouseIds:[3,5]},
+    {...imageRow(2,'OUTDOOR','T3'),warehouseIds:[1,3]},
+    {...imageRow(3,'DOCUMENT'),warehouseIds:[8]},
+    {...imageRow(4,'INDOOR','T1',{websiteDecision:'BLOCK'}),warehouseIds:[9]}];
+  const repository=new pipeline.ImagePipelineRepository({$queryRawUnsafe:async()=>rows});
+  assert.deepEqual(await repository.readWebsiteImageWarehouseIds(),[1,3,5]);
+  const unavailable=new pipeline.ImagePipelineRepository({$queryRawUnsafe:async()=>{throw new Error('offline');}});
+  assert.equal(await unavailable.readWebsiteImageWarehouseIds(),null);
+});
+
 test('only current approved, useful scene photos can enter any public image field',()=>{
   const rejected=['BLOCK','REVIEW','PENDING'].map((websiteDecision,i)=>imageRow(i+2,'OUTDOOR','T1',{websiteDecision}));
   rejected.push(...['PENDING','RUNNING','FAILED','UNSUPPORTED'].map((websiteStatus,i)=>imageRow(i+10,'INDOOR','T1',{websiteStatus})),

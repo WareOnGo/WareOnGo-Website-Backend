@@ -37,6 +37,10 @@ export function readWarehouseQuery(input = {}, requestedPage = 1, requestedSize 
   const pageSize = integer(requestedSize, 'pageSize', 10, 1);
   if ((page - 1) * pageSize > 2147483647) throw new WarehouseQueryError('Page offset is too large');
   const filters = {};
+  if (!absent(input.sort)) {
+    if (!['images', 'id'].includes(input.sort)) throw new WarehouseQueryError('sort must be images or id');
+    filters.sort = input.sort;
+  }
   const maxId = integer(input.maxId, 'maxId', undefined, 1);
   if (maxId !== undefined) filters.maxId = maxId;
   for (const name of Object.keys(columns)) {
@@ -163,8 +167,14 @@ export function warehouseWhere(filters) {
 const source = Prisma.sql`FROM "Warehouse" w LEFT JOIN "WarehouseData" d ON d."warehouseId" = w.id`;
 
 /** Two ordinary reads, with one predicate and a fixed public-field whitelist. */
-export function warehouseQueries({ filters, page, pageSize }) {
+export function warehouseQueries({ filters, page, pageSize }, imageWarehouseIds = []) {
   const where = warehouseWhere(filters);
+  // Partition the complete filtered inventory before LIMIT/OFFSET. Keep the
+  // existing descending-ID order within both buckets and retain every row.
+  const imageBucket = Prisma.sql`w.id IN (
+    SELECT value::integer FROM jsonb_array_elements_text(${JSON.stringify(imageWarehouseIds)}::jsonb)
+  )`;
+  const order = filters.sort === 'id' ? Prisma.sql`w.id DESC` : Prisma.sql`${imageBucket} DESC, w.id DESC`;
   return {
     rows: Prisma.sql`SELECT
       w.id, w.address, w.city, w.state, w."totalSpaceSqft", w."clearHeightFt",
@@ -175,7 +185,7 @@ export function warehouseQueries({ filters, page, pageSize }) {
         'fireNocAvailable', d."fireNocAvailable", 'fireSafetyMeasures', d."fireSafetyMeasures",
         'latitude', d.latitude, 'longitude', d.longitude
       ) END AS "warehouseData"
-      ${source} WHERE ${where} ORDER BY w.id DESC LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+      ${source} WHERE ${where} ORDER BY ${order} LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
     count: Prisma.sql`SELECT count(*)::integer AS total ${source} WHERE ${where}`,
   };
 }

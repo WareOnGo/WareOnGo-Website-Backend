@@ -73,6 +73,7 @@ before(async () => {
   // This database exercises inventory filters only. The real approval query is
   // covered by website-image integration fixtures against the image registry.
   mock.method(pipeline.ImagePipelineRepository.prototype, 'readWebsiteImages', async ids => new Map(ids.map(id => [id, []])));
+  mock.method(pipeline.ImagePipelineRepository.prototype, 'readWebsiteImageWarehouseIds', async () => []);
   mock.method(redis, 'get', async () => null);
   mock.method(redis, 'setEx', async () => {});
   mock.method(console, 'log', () => {});
@@ -387,6 +388,7 @@ const response = () => ({ headers: {}, code: 200,
 });
 test('controller validates malformed requests and forwards valid micromarket queries', async () => {
   for (const query of [{ page: '-1' }, { page: '2abc' }, { pageSize: '0' }, { page: ['1', '2'] },
+    { sort: 'invalid' }, { sort: ['id', 'images'] }, { sort: {} },
     ...['0', '-1', '2893x', '1.5', '2147483648', ['1', '2'], {}].map(maxId => ({ maxId })),
     { minSpace: '-1' }, { minSpace: '5000.5' }, { maxSpace: '50000x' }, { minSpace: '20000', maxSpace: '10000' },
     { minSpace: ['1000', '2000'] }, { micromarket: 'hoskote' }, { city: {}, micromarket: 'hoskote' },
@@ -407,7 +409,7 @@ test('controller validates malformed requests and forwards valid micromarket que
   assert.equal(res.code, 200);
   assert.deepEqual(ids(res.body), [723]);
   assert.equal(res.headers['X-Wareongo-Cache'], 'bypass');
-  assert.equal(res.headers['X-Wareongo-Listing-Filters'], '3');
+  assert.equal(res.headers['X-Wareongo-Listing-Filters'], '4');
   const multi = response();
   await getWarehouses({ query: { city: 'Range City', warehouseType: 'PEB,Shed', spaceRanges: '0-10000,50000-' }, headers: {} }, multi);
   assert.equal(multi.code, 200);
@@ -428,16 +430,71 @@ test('cache includes every filter and fresh reads bypass it without consulting a
       micromarket: 'choice-belt', warehouseType: 'PEB,RCC', spaceRanges: '0-10000,50000-', fireNocAvailable: true }))];
   const originals = [];
   for (const filter of options) originals.push(await warehouses.getWarehouses(filter, 1, 21));
-  assert.equal(cache.size, options.length);
-  assert.ok([...cache.keys()].every(key => key.startsWith('warehouses:v9-approved-images:')));
+  assert.equal(cache.size, options.length + 1, 'one shared bucket entry plus filtered pages');
+  assert.ok([...cache.keys()].every(key => key.startsWith('warehouses:v10-images-first:')));
   for (let i = 0; i < options.length; i++) {
     assert.deepEqual(JSON.parse(JSON.stringify(await warehouses.getWarehouses(options[i], 1, 21))), JSON.parse(JSON.stringify(originals[i])));
   }
-  assert.equal(set.mock.callCount(), options.length);
+  assert.equal(set.mock.callCount(), options.length + 1);
   const readsBefore = get.mock.callCount();
   await read(options[0]);
   assert.equal(get.mock.callCount(), readsBefore);
-  assert.equal(set.mock.callCount(), options.length);
+  assert.equal(set.mock.callCount(), options.length + 1);
+});
+
+test('photo buckets span all pages, retain ID order within each bucket and preserve filters and totals', async t => {
+  const photoIds = [1, 3, 400, 600, 601, 721, 723, 725];
+  t.mock.method(pipeline.ImagePipelineRepository.prototype, 'readWebsiteImageWarehouseIds', async () => photoIds);
+  for (const filters of [{}, { maxId: 600 }, { city: 'Bengaluru', locationMatch: 'exact', minSpace: 50000 },
+    { city: 'Bangalore', state: 'Karnataka', micromarket: 'hoskote', warehouseType: 'RCC', maxId: 600 }]) {
+    const all = await read(filters, 1, 2000);
+    const expected = [...ids(all).filter(id => photoIds.includes(id)).sort((a, b) => b - a),
+      ...ids(all).filter(id => !photoIds.includes(id)).sort((a, b) => b - a)];
+    assert.deepEqual(ids(all), expected);
+    const found = [];
+    for (let page = 1; page <= Math.ceil(expected.length / 21) + 1; page++) {
+      const result = await read(filters, page);
+      assert.equal(result.pagination.totalItems, expected.length);
+      assert.deepEqual(ids(result), expected.slice((page - 1) * 21, page * 21));
+      found.push(...ids(result));
+    }
+    assert.deepEqual(found, expected);
+    assert.equal(new Set(found).size, found.length);
+  }
+  assert.deepEqual(ids(await read({}, 1, 3)), [725, 723, 721], 'older photo listings precede newer empty ones');
+  assert.deepEqual(ids(await read({ maxId: 600 }, 1, 3)), [600, 400, 3]);
+});
+
+test('cached pages move listings between buckets when the short ranking cache expires', async t => {
+  const cache = new Map();
+  t.mock.method(redis, 'get', async key => cache.get(key));
+  t.mock.method(redis, 'setEx', async (key, ttl, data) => cache.set(key, data));
+  let photoIds = [1];
+  t.mock.method(pipeline.ImagePipelineRepository.prototype, 'readWebsiteImageWarehouseIds', async () => photoIds);
+  const first = await warehouses.getWarehouses({ maxId: 10 }, 1, 2);
+  assert.deepEqual(ids(first), [1, 10]);
+  assert.deepEqual(ids(await warehouses.getWarehouses({ maxId: 10 }, 1, 2)), [1, 10]);
+  assert.equal(cache.size, 2);
+  photoIds = [2, 3];
+  cache.delete('warehouses:v10-images-first:buckets');
+  assert.deepEqual(ids(await warehouses.getWarehouses({ maxId: 10 }, 1, 2)), [3, 2]);
+  assert.equal(cache.size, 3);
+  photoIds = [];
+  cache.delete('warehouses:v10-images-first:buckets');
+  const empty = await warehouses.getWarehouses({ maxId: 10 }, 1, 2);
+  assert.deepEqual(ids(empty), [10, 9]);
+  assert.equal(empty.pagination.totalItems, first.pagination.totalItems);
+  photoIds = null;
+  cache.delete('warehouses:v10-images-first:buckets');
+  await assert.rejects(warehouses.getWarehouses({ maxId: 10 }, 1, 2), /ranking is temporarily unavailable/);
+});
+
+test('ID-ordered catalogue walks keep the highest empty warehouse and ignore photo changes between pages', async t => {
+  const lookup=t.mock.method(pipeline.ImagePipelineRepository.prototype,'readWebsiteImageWarehouseIds',async()=>{throw new Error('must not scan ranking');});
+  const expected=descending(visible),found=[];
+  for(let page=1;page<=Math.ceil(expected.length/21);page++) found.push(...ids(await read({sort:'id'},page)));
+  assert.deepEqual(found,expected);
+  assert.equal(lookup.mock.callCount(),0);
 });
 
 test('filter queries leave city/state and micromarket overview data unchanged', async () => {

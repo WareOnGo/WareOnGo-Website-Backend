@@ -26,7 +26,8 @@ Malformed or stale overrides withhold the image. This release adds no override U
 
 `images`, legacy `photos`, and `photosWebp` contain the same selected gallery in
 the same order. Null WebP slots retain positional alignment. A failed WebP can
-fall back only to its selected original. No approved photos produces explicit
+fall back only to its selected original when the browser supports its format.
+HEIC/TIFF-only entries without a compatible WebP are excluded. No usable approved photos produces explicit
 empty arrays for the existing “Images available on request” frontend state.
 Approval-read errors produce empty galleries, never unfiltered originals.
 
@@ -37,13 +38,26 @@ carries one entry per image, in the same order, with four fields from
 galleries (state overview city cards and market figure):
 `qualityTier` (the effective T1/T2/T3 after overrides and the resolution
 ceiling), `coverSuitable` (the computed cover flag used above), and `width` /
-`height` (assessed source pixels). `imageContract.cjs` is unchanged, and so are
-selection and order; the assessment itself is never published. The fields are
-read fresh with the gallery, so the list cache key and policy header stay as
-they are. See `API.md` "Gallery Images".
+`height` (assessed source pixels). `imageContract.cjs` is unchanged;
+the assessment itself is never published. The fields are
+read fresh with the gallery. Quality changes within a nonempty gallery do not
+change its listing bucket or policy header. See `API.md` "Gallery Images".
 
-List cache keys use `v9-approved-images`. Redis caches listing fields only;
-membership, visibility, approvals, and overrides are read fresh on every request,
+List results use two buckets before pagination: at least one eligible website
+photo first, then no eligible photos, with descending warehouse IDs inside each
+bucket. A sparse approved T3 gallery still counts as having photos. The bucket
+reader checks current canonical media membership, groups shared URLs, and reuses
+the gallery's approval gate instead of maintaining a second approval policy.
+
+List cache keys use `v10-images-first` and a hash of the eligible warehouse IDs.
+One shared bucket-membership entry has a 30-second TTL and simultaneous cold
+requests share its lookup. This avoids fetching every assessment on every page
+request. Explicit warehouse/image-cache invalidation also clears this entry.
+`Cache-Control: no-cache` bypasses it. A failed uncached ranking lookup returns
+503 and is not cached. Full catalogue walks use `sort=id` and skip the lookup.
+
+Cached buckets control ranking only. Gallery membership, visibility, approvals,
+and overrides are read fresh on every response, including for no-photo buckets,
 including cache hits. Public responses send `X-Wareongo-Image-Policy:
 approved-4-8-v1` and require HTTP revalidation. Compression, dashboard/PPT readers,
 and the legacy storage projection continue using the unfiltered image registry.

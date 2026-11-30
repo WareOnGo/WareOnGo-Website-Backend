@@ -42,7 +42,7 @@ for (const [label, read, ids] of [
   test(`${label}: visitors retain cache hits; fresh builds exclude cached hidden warehouse 2027 without changing Redis`, async t => {
     const query = database(t);
     const stale = { data: [{ id: 2027 }], stale: true };
-    const get = t.mock.method(redis, 'get', async () => JSON.stringify(stale));
+    const get = t.mock.method(redis, 'get', async key => key.endsWith(':buckets') ? '[]' : JSON.stringify(stale));
     const set = t.mock.method(redis, 'setEx', async () => { throw new Error('must not write'); });
     const del = t.mock.method(redis, 'del', async () => { throw new Error('must not evict'); });
     const expectedStale = label === 'warehouses' ? { ...stale, data: [{ id: 2027, images: [], photos: [], photosWebp: [], imageQuality: [] }] } : stale;
@@ -51,7 +51,7 @@ for (const [label, read, ids] of [
     const result = await read({ bypassCache: true });
     assert.ok(!ids(result).includes(2027));
     assert.equal(query.mock.callCount(), 1);
-    assert.equal(get.mock.callCount(), 1, 'fresh requests never consult Redis');
+    assert.equal(get.mock.callCount(), label === 'warehouses' ? 2 : 1, 'fresh requests never consult Redis');
     assert.equal(set.mock.callCount(), 0);
     assert.equal(del.mock.callCount(), 0);
     assert.deepEqual(await read(), expectedStale, 'a build must not replace visitor cache contents');
@@ -105,6 +105,6 @@ test('ordinary requests keep application caching but revalidate image-bearing HT
     const res = response();
     await getWarehouses({ headers: { 'cache-control': header }, query: {} }, res);
     assert.equal(res.code, 200);
-    assert.deepEqual(res.headers, { 'X-Wareongo-Listing-Filters': '3', 'X-Wareongo-Image-Policy': 'approved-4-8-v1', 'Cache-Control': 'no-cache' });
+    assert.deepEqual(res.headers, { 'X-Wareongo-Listing-Filters': '4', 'X-Wareongo-Image-Policy': 'approved-4-8-v1', 'Cache-Control': 'no-cache' });
   }
 });

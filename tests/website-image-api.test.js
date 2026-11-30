@@ -23,7 +23,11 @@ function setup(t) {
   const list=stub(t,prisma,'$queryRaw',async sql=>sql.text.includes('count(*)')?[{total:1}]:[warehouse]);
   stub(t,prisma,'$transaction',async promises=>Promise.all(promises));
   stub(t,prisma.warehouse,'findUnique',async()=>warehouse);
-  const lookup=stub(t,prisma,'$queryRawUnsafe',async()=>{if(state.fail)throw new Error('offline');return state.rows;});
+  const lookup=stub(t,prisma,'$queryRawUnsafe',async sql=>{
+    if(state.fail)throw new Error('offline');
+    if(sql.includes('array_agg')) await state.beforeBucketRead?.();
+    return sql.includes('array_agg') ? state.rows.map(row=>({...row,warehouseIds:[row.warehouseId]})) : state.rows;
+  });
   return {state,warehouse,cache,list,lookup};
 }
 test('public list and detail return identical selected pairs with no rejected legacy URLs or private assessments',async t=>{
@@ -43,8 +47,10 @@ test('public list and detail return identical selected pairs with no rejected le
   assert.ok(!Object.hasOwn(detail.body,'media'));assert.ok(!JSON.stringify(detail.body).includes('sourceSha256'));
   assert.equal(list.headers['X-Wareongo-Image-Policy'],'approved-4-8-v1');
   assert.equal(detail.headers['X-Wareongo-Image-Policy'],'approved-4-8-v1');
-  assert.ok(![...h.cache.values()][0].includes('fixture.r2.dev'));
-  assert.ok(![...h.cache.values()][0].includes('qualityTier'),'tiers are read fresh, never cached');
+  for(const value of h.cache.values()) {
+    assert.ok(!value.includes('fixture.r2.dev'),'gallery URLs are read fresh, never cached');
+    assert.ok(!value.includes('qualityTier'),'tiers are read fresh, never cached');
+  }
 });
 test('cache hits re-read approvals and current membership without rerunning the catalogue query',async t=>{
   const h=setup(t);
@@ -54,7 +60,71 @@ test('cache hits re-read approvals and current membership without rerunning the 
   assert.deepEqual(next.data[0].images.map(r=>r.id),[3]);
   assert.equal(next.data[0].imageQuality[0].qualityTier,'T1');
   assert.equal(h.list.mock.callCount(),2,'one page query plus one count query');
-  assert.equal(h.lookup.mock.callCount(),2,'one fresh approval lookup per request');
+  assert.equal(h.lookup.mock.callCount(),3,'one bucket scan, with fresh galleries on both requests');
+});
+
+test('new approvals are shown even when the cached ranking still has that warehouse in the empty bucket',async t=>{
+  const h=setup(t);h.state.rows=[];
+  assert.deepEqual((await warehouses.getWarehouses()).data[0].images,[]);
+  h.state.rows=[imageRow(1)];
+  assert.equal((await warehouses.getWarehouses()).data[0].images.length,1);
+  assert.equal(h.lookup.mock.calls.filter(call=>call.arguments[0].includes('array_agg')).length,1);
+});
+
+test('cold concurrent requests share one bucket lookup and respect its short TTL',async t=>{
+  const h=setup(t);
+  let now=0;
+  const expiry=new Map();
+  t.mock.method(redis,'get',async key=>now<(expiry.get(key)??Infinity)?h.cache.get(key):null);
+  const set=t.mock.method(redis,'setEx',async(key,ttl,value)=>{h.cache.set(key,value);expiry.set(key,now+ttl*1000);});
+  await Promise.all(Array.from({length:12},()=>warehouses.getWarehouses()));
+  const scans=()=>h.lookup.mock.calls.filter(call=>call.arguments[0].includes('array_agg')).length;
+  assert.equal(scans(),1);
+  assert.equal(set.mock.calls.find(call=>call.arguments[0].endsWith(':buckets')).arguments[1],30);
+  now=29000;await warehouses.getWarehouses();assert.equal(scans(),1);
+  now=31000;await warehouses.getWarehouses();assert.equal(scans(),2);
+});
+
+test('explicit cache invalidation cannot be undone by an older in-flight bucket scan',async t=>{
+  const h=setup(t);
+  let started,release;
+  const ready=new Promise(resolve=>{started=resolve;});
+  const pending=new Promise(resolve=>{release=resolve;});
+  h.state.beforeBucketRead=async()=>{started();await pending;};
+  t.mock.method(redis,'scanIterator',async()=> (async function*(){yield [...h.cache.keys()];})());
+  t.mock.method(redis,'del',async keys=>{for(const key of keys)h.cache.delete(key);});
+  const read=warehouses.readImageBuckets({bypassCache:false});await ready;
+  await warehouses.clearWarehouseCache();
+  release();await read;
+  assert.equal(h.cache.has('warehouses:v10-images-first:buckets'),false);
+  assert.equal(warehouses.imageBucketsInFlight,null);
+});
+
+test('corrupt or unavailable Redis ranking entries fall back to a validated database read',async t=>{
+  const h=setup(t);
+  for(const value of ['{}','[2,1]','[1,1]','[null]','not-json']) {
+    h.cache.set('warehouses:v10-images-first:buckets',value);
+    assert.deepEqual(await warehouses.readImageBuckets({bypassCache:false}),[1]);
+  }
+  t.mock.method(redis,'get',async()=>{throw new Error('cache offline');});
+  t.mock.method(redis,'setEx',async()=>{throw new Error('cache offline');});
+  assert.deepEqual(await warehouses.readImageBuckets({bypassCache:false}),[1]);
+});
+
+test('ranking failures cannot masquerade as a successful differently ordered page and are not cached',async t=>{
+  const h=setup(t);h.state.fail=true;
+  const failed=response();await controller.getWarehouses({query:{},headers:{}},failed);
+  assert.equal(failed.code,503);assert.equal(failed.headers['Cache-Control'],'no-store');assert.equal(h.cache.size,0);
+  h.state.fail=false;
+  assert.equal((await warehouses.getWarehouses()).data[0].images.length,2,'a failed in-flight read is released');
+});
+
+test('catalogue ID ordering bypasses ranking but still applies live image approvals',async t=>{
+  const h=setup(t);
+  const result=await warehouses.getWarehouses({sort:'id'},1,500,{bypassCache:true});
+  assert.equal(result.data[0].images.length,2);
+  assert.equal(h.lookup.mock.calls.filter(call=>call.arguments[0].includes('array_agg')).length,0);
+  assert.equal(h.cache.size,0);
 });
 test('all-pending, all-blocked, missing and unavailable approvals yield explicit empty galleries on both routes',async t=>{
   const h=setup(t);
