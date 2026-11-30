@@ -85,6 +85,68 @@ test('cold concurrent requests share one bucket lookup and respect its short TTL
   now=31000;await warehouses.getWarehouses();assert.equal(scans(),2);
 });
 
+test('fresh builds share simultaneous scans without reading, writing or retaining cached results',async t=>{
+  const h=setup(t);
+  h.cache.set('warehouses:v10-images-first:buckets','[999]');
+  const scans=()=>h.lookup.mock.calls.filter(call=>call.arguments[0].includes('array_agg')).length;
+  const pages=await Promise.all(Array.from({length:12},()=>warehouses.getWarehouses({},1,10,{bypassCache:true})));
+  assert.equal(scans(),1);
+  assert.ok(pages.every(page=>page.data[0].images.length===2),'each request still gets live galleries');
+  assert.equal(redis.get.mock.callCount(),0);
+  assert.equal(redis.setEx.mock.callCount(),0);
+  assert.equal(warehouses.freshImageBucketsInFlight,null);
+  h.state.rows=[];
+  assert.deepEqual(await warehouses.readImageBuckets({bypassCache:true}),[],'the next request reads fresh approvals');
+  assert.equal(scans(),2);
+  assert.equal(h.cache.get('warehouses:v10-images-first:buckets'),'[999]');
+});
+
+test('a fresh build cannot join a pending ordinary read that may return stale Redis data',async t=>{
+  const h=setup(t);
+  let release,started;
+  const ready=new Promise(resolve=>{started=resolve;});
+  const pending=new Promise(resolve=>{release=resolve;});
+  t.after(()=>release());
+  t.mock.method(redis,'get',async()=>{started();await pending;return '[999]';});
+  const cached=warehouses.readImageBuckets({bypassCache:false});await ready;
+  assert.deepEqual(await warehouses.readImageBuckets({bypassCache:true}),[1]);
+  release();
+  assert.deepEqual(await cached,[999]);
+  assert.equal(h.lookup.mock.callCount(),1);
+});
+
+test('failed fresh scans release all waiters and allow a later request to recover',async t=>{
+  const h=setup(t);h.state.fail=true;
+  const results=await Promise.allSettled(Array.from({length:12},()=>warehouses.readImageBuckets({bypassCache:true})));
+  assert.ok(results.every(result=>result.status==='rejected'&&/ranking is temporarily unavailable/.test(result.reason.message)));
+  assert.equal(h.lookup.mock.callCount(),1);
+  assert.equal(warehouses.freshImageBucketsInFlight,null);
+  assert.equal(h.cache.size,0);
+  h.state.fail=false;
+  assert.deepEqual(await warehouses.readImageBuckets({bypassCache:true}),[1]);
+  assert.equal(h.lookup.mock.callCount(),2);
+});
+
+test('invalidating an active fresh scan starts a new scan that the older completion cannot clear',async t=>{
+  const h=setup(t);
+  const releases=[];
+  const gates=Array.from({length:2},()=>new Promise(resolve=>releases.push(resolve)));
+  t.after(()=>releases.forEach(release=>release()));
+  let scans=0;
+  h.state.beforeBucketRead=()=>gates[scans++];
+  t.mock.method(redis,'scanIterator',async()=> (async function*(){})());
+  const older=warehouses.readImageBuckets({bypassCache:true});
+  await warehouses.clearWarehouseCache();
+  const newer=warehouses.readImageBuckets({bypassCache:true});
+  assert.equal(scans,2);
+  releases[0]();await older;
+  const joining=warehouses.readImageBuckets({bypassCache:true});
+  assert.equal(scans,2,'the older completion did not release the newer scan');
+  releases[1]();await Promise.all([newer,joining]);
+  assert.equal(warehouses.freshImageBucketsInFlight,null);
+  assert.equal(h.cache.size,0);
+});
+
 test('explicit cache invalidation cannot be undone by an older in-flight bucket scan',async t=>{
   const h=setup(t);
   let started,release;

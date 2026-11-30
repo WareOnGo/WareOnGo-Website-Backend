@@ -16,6 +16,7 @@ export class WarehouseRankingUnavailableError extends Error {}
 
 class WarehouseService {
   imageBucketsInFlight = null;
+  freshImageBucketsInFlight = null;
   imageBucketGeneration = 0;
 
   async readImageBuckets({ bypassCache }) {
@@ -39,15 +40,16 @@ class WarehouseService {
       }
       return ids;
     };
-    if (bypassCache) return read();
-    // Share cold reads; a burst of requests must not run one catalogue scan each.
-    if (!this.imageBucketsInFlight) {
+    // Share simultaneous scans, but keep fresh builds separate from reads that
+    // can use Redis. Completed fresh results are never retained or cached.
+    const slot = bypassCache ? 'freshImageBucketsInFlight' : 'imageBucketsInFlight';
+    if (!this[slot]) {
       const pending = read().finally(() => {
-        if (this.imageBucketsInFlight === pending) this.imageBucketsInFlight = null;
+        if (this[slot] === pending) this[slot] = null;
       });
-      this.imageBucketsInFlight = pending;
+      this[slot] = pending;
     }
-    return this.imageBucketsInFlight;
+    return this[slot];
   }
 
   async getWarehouses(input = {}, requestedPage = 1, requestedSize = 10, { bypassCache = false } = {}) {
@@ -154,6 +156,7 @@ class WarehouseService {
     // A pre-invalidation scan must not refill the cleared bucket cache later.
     this.imageBucketGeneration++;
     this.imageBucketsInFlight = null;
+    this.freshImageBucketsInFlight = null;
     const stream = await redisService.scanIterator({
       TYPE: 'string',
       MATCH: 'warehouses:*',

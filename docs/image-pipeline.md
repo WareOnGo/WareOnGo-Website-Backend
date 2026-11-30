@@ -53,7 +53,9 @@ List cache keys use `v10-images-first` and a hash of the eligible warehouse IDs.
 One shared bucket-membership entry has a 30-second TTL and simultaneous cold
 requests share its lookup. This avoids fetching every assessment on every page
 request. Explicit warehouse/image-cache invalidation also clears this entry.
-`Cache-Control: no-cache` bypasses it. A failed uncached ranking lookup returns
+`Cache-Control: no-cache` bypasses it. Simultaneous fresh requests share an ongoing
+scan in a separate slot from cached reads; the result is released on completion.
+A failed uncached ranking lookup returns
 503 and is not cached. Full catalogue walks use `sort=id` and skip the lookup.
 
 Cached buckets control ranking only. Gallery membership, visibility, approvals,

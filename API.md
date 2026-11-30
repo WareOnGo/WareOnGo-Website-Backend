@@ -180,7 +180,9 @@ return `400` with an `error` message.
   Gallery fields are never cached. If an uncached ranking read fails, the endpoint
   returns 503 instead of silently changing order. `sort=id` skips the bucket scan.
   `Cache-Control: no-cache` bypasses reads and writes
-  for a fresh build. The page and count share a database snapshot within each
+  for a fresh build. Simultaneous fresh requests share only an ongoing ranking
+  scan, separate from cached reads; completed fresh results are not retained.
+  The page and count share a database snapshot within each
   request; cached responses and different requests can reflect different times.
 
 Successful listing responses include `X-Wareongo-Listing-Filters: 4`, confirming
