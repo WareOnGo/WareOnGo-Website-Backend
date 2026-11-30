@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import pipeline from './imagePipelineRepository.cjs';
 import gallery from './websiteImageGallery.cjs';
 import prisma from '../models/prismaClient.js';
@@ -10,58 +9,12 @@ import { readWarehouseQuery, warehouseQueries } from './warehouseListingQuery.js
 const roundCoord = (value) =>
   typeof value === 'number' ? Math.round(value * 100) / 100 : null;
 
-const IMAGE_BUCKET_KEY = 'warehouses:v10-images-first:buckets';
-const IMAGE_BUCKET_TTL = 30;
-export class WarehouseRankingUnavailableError extends Error {}
-
 class WarehouseService {
-  imageBucketsInFlight = null;
-  freshImageBucketsInFlight = null;
-  imageBucketGeneration = 0;
-
-  async readImageBuckets({ bypassCache }) {
-    const generation = this.imageBucketGeneration;
-    const read = async () => {
-      if (!bypassCache) {
-        try {
-          const cached = await redisService.get(IMAGE_BUCKET_KEY);
-          if (cached) {
-            const ids = JSON.parse(cached);
-            if (Array.isArray(ids) && ids.every((id, i) => Number.isInteger(id) && id > 0
-              && id <= 2147483647 && (i === 0 || id > ids[i - 1]))) return ids;
-          }
-        } catch { /* A cache failure must not prevent a fresh ranking read. */ }
-      }
-      const ids = await new pipeline.ImagePipelineRepository(prisma).readWebsiteImageWarehouseIds();
-      if (ids === null) throw new WarehouseRankingUnavailableError('Warehouse ranking is temporarily unavailable');
-      if (!bypassCache && generation === this.imageBucketGeneration) {
-        try { await redisService.setEx(IMAGE_BUCKET_KEY, IMAGE_BUCKET_TTL, JSON.stringify(ids)); }
-        catch { /* Ranking remains usable without Redis. */ }
-      }
-      return ids;
-    };
-    // Share simultaneous scans, but keep fresh builds separate from reads that
-    // can use Redis. Completed fresh results are never retained or cached.
-    const slot = bypassCache ? 'freshImageBucketsInFlight' : 'imageBucketsInFlight';
-    if (!this[slot]) {
-      const pending = read().finally(() => {
-        if (this[slot] === pending) this[slot] = null;
-      });
-      this[slot] = pending;
-    }
-    return this[slot];
-  }
-
   async getWarehouses(input = {}, requestedPage = 1, requestedSize = 10, { bypassCache = false } = {}) {
     const query = readWarehouseQuery(input, requestedPage, requestedSize);
     const { filters, page, pageSize } = query;
-    // Catalogue walks use stable ID order. Visitor ranking has a short shared
-    // cache; actual gallery approvals are always read fresh below.
-    const imageWarehouseIds = filters.sort === 'id' ? []
-      : await this.readImageBuckets({ bypassCache });
-    const imageBuckets = createHash('sha256').update(JSON.stringify(imageWarehouseIds)).digest('hex');
-    // Cache listing fields only, with a separate entry for each bucket state.
-    const cacheKey = `warehouses:v10-images-first:page:${page}:size:${pageSize}:filters:${JSON.stringify(filters)}:images:${imageBuckets}`;
+    // Cache listing fields only. Approval/membership are re-read on every request.
+    const cacheKey = `warehouses:v9-approved-images:page:${page}:size:${pageSize}:filters:${JSON.stringify(filters)}`;
 
     // Try to get data from Redis cache first
     if (!bypassCache) {
@@ -79,7 +32,7 @@ class WarehouseService {
 
     console.log(`Cache ${bypassCache ? 'BYPASS' : 'MISS'} for key: ${cacheKey}`);
 
-    const { rows, count } = warehouseQueries(query, imageWarehouseIds ?? []);
+    const { rows, count } = warehouseQueries(query);
     // Count and page observe one snapshot, including if a listing is updated
     // between these reads. Both filter before LIMIT/OFFSET in PostgreSQL.
     const [warehouses, [{ total: totalWarehouses }]] = await prisma.$transaction([
@@ -144,19 +97,11 @@ class WarehouseService {
   }
 
   async withWebsiteImages(responseData) {
-    // Cached bucket membership controls ordering, never permission to show a
-    // photo. New approvals and removals must also affect the second bucket.
-    const imageMap = await new pipeline.ImagePipelineRepository(prisma).readWebsiteImages(
-      responseData.data.map(w => w.id));
-    return { ...responseData,
-      data: responseData.data.map(w => ({ ...w, ...gallery.publicImageFields(imageMap.get(w.id)) })) };
+    const imageMap = await new pipeline.ImagePipelineRepository(prisma).readWebsiteImages(responseData.data.map(w => w.id));
+    return { ...responseData, data: responseData.data.map(w => ({ ...w, ...gallery.publicImageFields(imageMap.get(w.id)) })) };
   }
 
   async clearWarehouseCache() {
-    // A pre-invalidation scan must not refill the cleared bucket cache later.
-    this.imageBucketGeneration++;
-    this.imageBucketsInFlight = null;
-    this.freshImageBucketsInFlight = null;
     const stream = await redisService.scanIterator({
       TYPE: 'string',
       MATCH: 'warehouses:*',

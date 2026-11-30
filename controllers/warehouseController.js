@@ -3,7 +3,7 @@ import gallery from '../services/websiteImageGallery.cjs';
 import { requestCacheOptions } from '../utils/requestCacheOptions.js';
 import prisma from '../models/prismaClient.js';
 import { sanitizeForJSON } from '../utils/serialize.js';
-import warehouseService, { WarehouseRankingUnavailableError } from '../services/warehouseService.js';
+import warehouseService from '../services/warehouseService.js';
 import { WarehouseQueryError } from '../services/warehouseListingQuery.js';
 
 // Blur coordinates to 2 decimal places (~1.1 km) — enough to place a listing
@@ -19,7 +19,6 @@ export async function getWarehouses(req, res) {
 
     // Extract filters from query parameters
     const filters = {
-      sort: req.query.sort,
       maxId: req.query.maxId,
       city: req.query.city,
       state: req.query.state,
@@ -45,16 +44,12 @@ export async function getWarehouses(req, res) {
     const result = await warehouseService.getWarehouses(filters, page, pageSize, cacheOptions);
     // SSG builds must not silently succeed against an older backend that
     // ignores native filters or the build's maximum warehouse ID.
-    res.set('X-Wareongo-Listing-Filters', '4');
+    res.set('X-Wareongo-Listing-Filters', '3');
     res.set('X-Wareongo-Image-Policy', gallery.POLICY_VERSION);
     if (!cacheOptions.bypassCache) res.set('Cache-Control', 'no-cache');
     res.status(200).json(result);
   } catch (error) {
     if (error instanceof WarehouseQueryError) return res.status(400).json({ error: error.message });
-    if (error instanceof WarehouseRankingUnavailableError) {
-      res.set('Cache-Control', 'no-store');
-      return res.status(503).json({ error: error.message });
-    }
     console.error('Error fetching warehouses:', error);
     res.status(500).json({ error: 'An error occurred while fetching warehouses.' });
   }

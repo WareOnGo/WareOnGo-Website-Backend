@@ -58,7 +58,6 @@ Retrieve paginated list of warehouses with filtering and caching.
 |-----------|------|-------------|---------|
 | `page` | integer | Page number (default: 1) | `?page=2` |
 | `pageSize` | integer | Items per page (default: 10) | `?pageSize=20` |
-| `sort` | string | `images` (default) puts photo buckets first; `id` is stable descending ID order for catalogue walks | `?sort=id` |
 | `city` | string | Filter by city | `?city=Mumbai` |
 | `state` | string | Filter by state | `?state=Maharashtra` |
 | `locationMatch` | string | `exact` matches complete city/state names; default `partial` preserves existing matching | `?city=Bengaluru&locationMatch=exact` |
@@ -92,23 +91,7 @@ Bangalore and Bengaluru). Micromarket requests always use this exact mode.
 **Filtering and pagination:**
 
 All filters are applied in PostgreSQL before counting and pagination. Results
-use two buckets: warehouses with at least one approved website photo first,
-then warehouses with no usable photos. Both buckets retain descending warehouse
-ID order across pages. Missing photos and galleries containing only blocked,
-pending, document, satellite or other rejected images belong to the second
-bucket; listings remain visible and totals are unchanged. Bucket eligibility
-uses the same approval and staff-override rules as the public gallery.
-Approved originals must also have a browser-compatible original or WebP URL;
-HEIC/TIFF-only galleries do not count as usable photos.
-
-Complete catalogue/build walks request `sort=id`, so photo approvals cannot
-move rows between their pages and the first page contains the actual highest ID
-for the build cutoff. Visitor pages use the default photo ordering. Offset
-pagination is not a session snapshot: a ranking or inventory change between
-visitor page requests can move an item across the boundary. Build consumers
-verify counts and unique IDs and reject incomplete walks.
-
-Area bounds must match the same element
+retain descending warehouse ID order. Area bounds must match the same element
 of `totalSpaceSqft`: `[5000, 100000]` does not match 10000–25000, while
 `[5000, 15000]` does. Omit `maxSpace` for an unlimited upper bound. Null and empty
 size arrays do not match an area requirement.
@@ -171,22 +154,13 @@ return `400` with an `error` message.
 - Responses are cached for 5 minutes (configurable via `CACHE_TTL` environment variable)
 - Cache keys include all filter parameters
 - Cache automatically invalidates after TTL expires
-- The listing cache namespace is `warehouses:v10-images-first`. Keys include a
-  hash of photo-bucket membership. One shared bucket cache lasts 30 seconds,
-  and simultaneous cold requests share one scan per backend process. An image
-  change moves a warehouse on the next bucket refresh or explicit cache clear.
-  Actual gallery membership and approvals are read fresh on every response,
-  including for the no-photo bucket; blocked photos never rely on this cache.
-  Gallery fields are never cached. If an uncached ranking read fails, the endpoint
-  returns 503 instead of silently changing order. `sort=id` skips the bucket scan.
-  `Cache-Control: no-cache` bypasses reads and writes
-  for a fresh build. Simultaneous fresh requests share only an ongoing ranking
-  scan, separate from cached reads; completed fresh results are not retained.
-  The page and count share a database snapshot within each
+- The listing cache namespace is `warehouses:v5`; older incomplete area-filter
+  results cannot be reused. `Cache-Control: no-cache` bypasses reads and writes
+  for a fresh build. The page and count share a database snapshot within each
   request; cached responses and different requests can reflect different times.
 
-Successful listing responses include `X-Wareongo-Listing-Filters: 4`, confirming
-native filters, publication cutoff and explicit ID sorting. Website builds require
+Successful listing responses include `X-Wareongo-Listing-Filters: 1`, confirming
+native area, micromarket and exact-location filtering. Website builds require
 this header as well as the freshness acknowledgement; deploy this backend before
 building the new website. The header does not change response bodies or caching.
 
@@ -196,10 +170,7 @@ building the new website. The header does not change response bodies or caching.
 pointing to a dedicated local PostgreSQL database named `wog_listing_filters`.
 The suite creates fixture tables there and covers multi-page ranges, locality
 membership parity with the overview catalogue, aliases, legacy response
-compatibility, combined filters, invalid requests, SQL parameters, photo-bucket
-pagination and cache refreshes. `npm run test:website-images` covers shared
-approval eligibility; `npm run test:website-images:integration` covers real
-image membership, gallery responses and ranking against the isolated image DB.
+compatibility, combined filters, invalid requests, SQL parameters and caching.
 Run `npm run test:locations` and `npm run test:cache` for overview/cache regressions.
 
 ### Get Warehouse by ID
@@ -278,9 +249,8 @@ These four fields are additive and sit outside `images`, which stays the
 shared image contract the dashboard compares against. Selection and order are unchanged, and the assessment itself
 (view, scene, hashes, reasons) is never sent. Consumers should treat them as
 optional, since an older backend omits them. They are read fresh on every
-request with the rest of the gallery. Quality changes within a nonempty gallery
-do not change its listing bucket. The policy header remains
-`X-Wareongo-Image-Policy: approved-4-8-v1`.
+request with the rest of the gallery, so the listing cache key and the
+`X-Wareongo-Image-Policy: approved-4-8-v1` header are unchanged.
 
 ## Location Overviews
 
@@ -633,11 +603,11 @@ CORS_ORIGINS=https://wareongo.com,http://localhost:3000
 
 ### Cache Key Format
 ```
-warehouses:v10-images-first:page:{page}:size:{pageSize}:filters:{normalizedFilters}:images:{bucketHash}
+warehouses:v5:page:{page}:size:{pageSize}:filters:{normalizedFilters}
 ```
 
 ### Cache Considerations
-- Space filters and photo-bucket ordering apply before database pagination
+- Space filters require in-memory post-processing
 - Complex filters may result in cache misses
 - Production environments should monitor cache hit rates
 

@@ -1,6 +1,6 @@
 const { randomUUID } = require('node:crypto');
 const { imageUrls, imagesForWarehouse } = require('./imageContract.cjs');
-const { selectWebsiteImages, hasWebsiteImages } = require('./websiteImageGallery.cjs');
+const { selectWebsiteImages } = require('./websiteImageGallery.cjs');
 
 const STAGES = new Set(['label', 'document', 'webp']);
 const MAX_ATTEMPTS = 5;
@@ -126,33 +126,6 @@ class ImagePipelineRepository {
         return new Map(warehouses.map(w => [w.id, imagesForWarehouse(w, byUrl)]));
     }
 
-    async readWebsiteImageWarehouseIds() {
-        try {
-            // Check each referenced image once, even when several warehouses
-            // share it. Fetch only approval metadata, never full galleries.
-            // SQL narrows candidates; the gallery's gate makes the decision.
-            const rows = await this.prisma.$queryRawUnsafe(`SELECT
-              array_agg(DISTINCT r."warehouseId") AS "warehouseIds", l.classification, l."imageUrl", l."webpUrl",
-              l."websiteStatus", l."websiteDecision", l."websiteQualityTier", l."websiteAssessedAt", l."websiteOverride",
-              CASE WHEN jsonb_typeof(l."websiteAssessment") = 'object' THEN
-                l."websiteAssessment" - 'batchReview' - 'evidence' - 'decisionReason' - 'qualityReason'
-              END AS "websiteAssessment"
-              FROM (${refs} WHERE w.visibility = true) r
-              JOIN labeled_warehouse_images l ON l."imageUrl" = r.url
-              WHERE l."websiteStatus" = 'READY' AND l.classification IN ('INDOOR', 'OUTDOOR')
-                AND (l."websiteDecision" = 'ALLOW' OR l."websiteOverride" IS NOT NULL)
-              GROUP BY l.id`);
-            const ids = new Set();
-            for (const row of rows) {
-                if (hasWebsiteImages([row])) for (const id of row.warehouseIds) ids.add(id);
-            }
-            return [...ids].sort((a, b) => a - b);
-        } catch (error) {
-            console.error('Website image ranking unavailable', { code: error.code || error.name });
-            return null;
-        }
-    }
-
     async readWebsiteImages(ids) {
         const galleries = new Map(ids.map(id => [id, []]));
         if (!ids.length) return galleries;
@@ -161,9 +134,7 @@ class ImagePipelineRepository {
             // Resolve shared URLs from current media, never the row's first owner.
             const rows = await this.prisma.$queryRawUnsafe(`SELECT w.id AS "warehouseId", ${columns},
               l."websiteStatus", l."websiteDecision", l."websiteQualityTier", l."websiteAssessedAt", l."websiteOverride",
-              CASE WHEN jsonb_typeof(l."websiteAssessment") = 'object' THEN
-                l."websiteAssessment" - 'batchReview' - 'evidence' - 'decisionReason' - 'qualityReason'
-              END AS "websiteAssessment"
+              l."websiteAssessment" - 'batchReview' - 'evidence' - 'decisionReason' - 'qualityReason' AS "websiteAssessment"
               FROM "Warehouse" w CROSS JOIN LATERAL
                 unnest(public.wareongo_image_urls(w.media::jsonb, w.photos)) WITH ORDINALITY u(url, ord)
               LEFT JOIN labeled_warehouse_images l ON l."imageUrl" = u.url
