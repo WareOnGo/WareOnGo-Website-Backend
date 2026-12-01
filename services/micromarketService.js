@@ -262,7 +262,8 @@ export function statsFor(rows) {
 //   v4: rents parsed by rateNumber, so the values themselves move
 //   v5: parentState/stateSlug identify overview URLs.
 //   v6: peers include their listing path for the shared editorial template.
-const CACHE_KEY = 'micromarkets:v6';
+//   v7: merged pages retire and the duplicate Aurangabad city is canonicalized.
+const CACHE_KEY = 'micromarkets:v7';
 const CACHE_TTL_SECONDS = 600;
 
 class MicromarketService {

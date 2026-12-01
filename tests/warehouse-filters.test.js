@@ -454,7 +454,7 @@ test('cache includes every filter and fresh reads bypass it without consulting a
   const originals = [];
   for (const filter of options) originals.push(await warehouses.getWarehouses(filter, 1, 21));
   assert.equal(cache.size, options.length);
-  assert.ok([...cache.keys()].every(key => key.startsWith('warehouses:v9-approved-images:')));
+  assert.ok([...cache.keys()].every(key => key.startsWith('warehouses:v10-location-aliases:')));
   for (let i = 0; i < options.length; i++) {
     assert.deepEqual(JSON.parse(JSON.stringify(await warehouses.getWarehouses(options[i], 1, 21))), JSON.parse(JSON.stringify(originals[i])));
   }

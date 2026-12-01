@@ -14,7 +14,8 @@ class WarehouseService {
     const query = readWarehouseQuery(input, requestedPage, requestedSize);
     const { filters, page, pageSize } = query;
     // Cache listing fields only. Approval/membership are re-read on every request.
-    const cacheKey = `warehouses:v9-approved-images:page:${page}:size:${pageSize}:filters:${JSON.stringify(filters)}`;
+    // v10 includes both spellings during the locality rename and the city merge.
+    const cacheKey = `warehouses:v10-location-aliases:page:${page}:size:${pageSize}:filters:${JSON.stringify(filters)}`;
 
     // Try to get data from Redis cache first
     if (!bypassCache) {

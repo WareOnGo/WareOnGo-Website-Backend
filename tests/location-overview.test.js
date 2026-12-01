@@ -44,7 +44,7 @@ test('cities aggregate aliases, use micromarket geography, and only compare citi
   assert.equal(result.data.cities.find(c => c.slug === 'small-town').hasPage, false);
   assert.equal(result.data.cities.find(c => c.slug === 'unknown-state-city').stateSlug, null);
   assert.ok(!result.data.states.some(s => s.slug === 'na'));
-  assert.equal(cache.mock.calls[0].arguments[0], 'locations:v4');
+  assert.equal(cache.mock.calls[0].arguments[0], 'locations:v5');
 });
 
 test('border config states each edge once and reads both ways', () => {

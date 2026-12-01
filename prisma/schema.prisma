@@ -707,16 +707,7 @@ model Blog {
   @@index([status, sortOrder])
 }
 
-/// CMS-authored content for /overview/{state}/{citySlug}/{slug}.
-/// State comes from canonical city geography in /micromarkets. Existing
-/// /listings/city/{citySlug}/{slug} URLs always serve the plain listing grid;
-/// only PUBLISHED rows produce an overview page.
-///
-/// Only prose, images and FAQs live here. Every number on the page (listing
-/// count, rent and size ranges, construction mix, compliance counts, the peer
-/// rent chart) is computed from live listings at build time, so this table can
-/// never contradict inventory. Authored copy must therefore avoid hard numbers
-/// it does not own.
+/// Headers for listing grids, independent of editorial overview publication.
 model ListingHub {
   path             String                @id
   kind             String
@@ -731,12 +722,20 @@ model ListingHub {
   status           MicromarketPageStatus @default(DRAFT)
   createdAt        DateTime              @default(now())
   updatedAt        DateTime              @updatedAt
-  deployedAt       DateTime?
-  deployedContent  Json?
 
   @@index([status])
 }
 
+/// CMS-authored content for /overview/{state}/{citySlug}/{slug}.
+/// State comes from canonical city geography in /micromarkets. Existing
+/// /listings/city/{citySlug}/{slug} URLs always serve the plain listing grid;
+/// only PUBLISHED rows produce an overview page.
+///
+/// Only prose, images and FAQs live here. Every number on the page (listing
+/// count, rent and size ranges, construction mix, compliance counts, the peer
+/// rent chart) is computed from live listings at build time, so this table can
+/// never contradict inventory. Authored copy must therefore avoid hard numbers
+/// it does not own.
 model MicromarketPage {
   id               Int                   @id @default(autoincrement())
   /// The {city} URL segment — a city page slug (locationLoader.ts `slugify`).

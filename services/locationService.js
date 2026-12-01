@@ -193,7 +193,8 @@ function attachNearbyStates(states) {
 //   v2: cityOverview on cities
 //   v3: nearbyStates on states
 //   v4: gated locality tables with overlapping tag membership
-const CACHE_KEY = 'locations:v4';
+// v5 merges Chhatrapati Sambhajinagar / Aurangabad into Aurangabad.
+const CACHE_KEY = 'locations:v5';
 const CACHE_TTL_SECONDS = 600;
 
 class LocationService {
