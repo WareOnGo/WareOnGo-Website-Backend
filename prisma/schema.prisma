@@ -761,6 +761,15 @@ model MicromarketPage {
   marketHeading    String?
   marketProse      String?
   marketImage      Json?
+  /// Access and Connectivity, rendered between the market and rent sections.
+  /// Null heading falls back to "Access and Connectivity in {name}".
+  accessHeading    String?
+  accessProse      String?
+  /// Ordered {point, nearest, distance, why}[] of strings, rendered as given.
+  /// Null or [] means no table.
+  accessRows       Json?
+  /// Source note for the distances, shown as the table's caption.
+  accessCaption    String?
   rentsHeading     String?
   rentsProse       String?
   specHeading      String?
