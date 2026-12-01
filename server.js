@@ -51,6 +51,7 @@ import { createWebpRouter } from './routes/webpRoutes.js';
 import { warehouseWebpJob, webpConfigured } from './services/warehouseWebpService.js';
 import locationPageRoutes from './routes/locationPageRoutes.js';
 import locationDataRoutes from './routes/locationDataRoutes.js';
+import { getListingHubs } from './controllers/listingHubController.js';
 
 app.use('/health', healthRoutes);
 app.use('/blogs', blogRoutes);
@@ -76,6 +77,7 @@ app.use('/micromarkets', micromarketDataRoutes);
 // grids; see services/locationService.js.
 app.use('/location-pages', locationPageRoutes);
 app.use('/locations', locationDataRoutes);
+app.get('/listing-hubs', getListingHubs);
 app.use('/enquiries', enquiryRoutes);
 app.use('/customer-requests', customerRequestRoutes);
 app.use('/api/auth', authRoutes);

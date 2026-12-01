@@ -717,6 +717,26 @@ model Blog {
 /// rent chart) is computed from live listings at build time, so this table can
 /// never contradict inventory. Authored copy must therefore avoid hard numbers
 /// it does not own.
+model ListingHub {
+  path             String                @id
+  kind             String
+  name             String
+  seoTitle         String
+  h1               String
+  metaDescription  String
+  contentLine      String                @default("")
+  faqQuestion      String                @default("")
+  faqAnswer        String                @default("")
+  alternateNames   String[]              @default([])
+  status           MicromarketPageStatus @default(DRAFT)
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+  deployedAt       DateTime?
+  deployedContent  Json?
+
+  @@index([status])
+}
+
 model MicromarketPage {
   id               Int                   @id @default(autoincrement())
   /// The {city} URL segment — a city page slug (locationLoader.ts `slugify`).

@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { CITY_ALIASES, canonicalCity } from './micromarketService.js';
+import { micromarketTagSlugs } from './listingHubPublication.js';
 
 export class WarehouseQueryError extends Error {}
 
@@ -154,7 +155,7 @@ export function warehouseWhere(filters) {
       SELECT 1 FROM unnest(w.micromarket) AS tag
       WHERE length(${trimmedTag}) > 2 AND ${trimmedTag} !~ '^[A-Za-z0-9]{32}$'
         AND btrim(regexp_replace(regexp_replace(regexp_replace(
-          lower(tag), ${`[${whitespace}/]+`}, '-', 'g'), '[^a-z0-9-]', '', 'g'), '-+', '-', 'g'), '-') = ${filters.micromarket}
+          lower(tag), ${`[${whitespace}/]+`}, '-', 'g'), '[^a-z0-9-]', '', 'g'), '-+', '-', 'g'), '-') IN (${Prisma.join(micromarketTagSlugs(filters.micromarket))})
     )`);
   }
   return Prisma.join(conditions, ' AND ');

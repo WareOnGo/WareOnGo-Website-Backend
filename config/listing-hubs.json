@@ -1,0 +1,29 @@
+{
+  "redirects": {
+    "/listings/city/bengaluru/sidlaghatta-road": "/listings/city/bengaluru/ekarajapura",
+    "/listings/city/hyderabad/kphb": "/listings/city/hyderabad/kukatpally",
+    "/listings/city/indore/lasudia-mori": "/listings/city/indore/dewas-naka",
+    "/listings/city/rajpura/tepla": "/listings/city/rajpura/rajpura",
+    "/listings/city/dharwad/gamanagatti": "/listings/city/dharwad/dharwad-road",
+    "/listings/city/dharwad/tarihala": "/listings/city/dharwad/dharwad-road",
+    "/listings/city/bhubaneswar/jatani": "/listings/city/bhubaneswar/khorda",
+    "/listings/city/ahmedabad/rajora": "/listings/city/ahmedabad/jetalpur",
+    "/listings/city/bhiwandi/mankoli": "/listings/city/bhiwandi/dapode",
+    "/listings/city/bhiwandi/vasind": "/listings/city/bhiwandi/padgha",
+    "/listings/city/coimbatore/palladam": "/listings/city/coimbatore/pappampatti",
+    "/listings/city/coimbatore/sulur": "/listings/city/coimbatore/pappampatti",
+    "/listings/city/lucknow/dewa-road": "/listings/city/lucknow/chinhat",
+    "/listings/city/hyderabad/kistapur": "/listings/city/hyderabad/pudur",
+    "/listings/city/nagpur/chinchbhuwan": "/listings/city/nagpur/amravati-road",
+    "/listings/city/nagpur/gondakhairi": "/listings/city/nagpur/amravati-road",
+    "/listings/city/nagpur/lava": "/listings/city/nagpur/wadi",
+    "/listings/city/jaipur/bhakrota": "/listings/city/jaipur/mahindra-world-city",
+    "/listings/city/raipur/ring-road-no-3": "/listings/city/raipur/dhaneli",
+    "/listings/city/hyderabad/begumpet": "/listings/city/hyderabad/secunderabad",
+    "/listings/city/hyderabad/maredpally": "/listings/city/hyderabad/secunderabad",
+    "/listings/city/hyderabad/ramoji-film-city": "/listings/city/hyderabad/pedda-ambarpet",
+    "/listings/city/patna/sampatchek": "/listings/city/patna/mehdiganj",
+    "/listings/city/hyderabad/sikandarabad": "/listings/city/hyderabad/secunderabad",
+    "/listings/city/chhatrapati-sambhajinagar--aurangabad": "/listings/city/aurangabad"
+  }
+}

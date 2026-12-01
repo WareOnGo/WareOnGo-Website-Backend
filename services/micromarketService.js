@@ -1,5 +1,6 @@
 import prisma from '../models/prismaClient.js';
 import redisService from './redisService.js';
+import { isRetiredListingHub } from './listingHubPublication.js';
 
 /**
  * The single source of truth for micromarkets: which ones exist, which earn a
@@ -33,6 +34,7 @@ export const CITY_ALIASES = {
   calcutta: 'Kolkata',
   madras: 'Chennai',
   gurgaon: 'Gurugram',
+  'chhatrapati sambhajinagar / aurangabad': 'Aurangabad',
 };
 
 export const titleCase = (s) =>
@@ -349,7 +351,8 @@ class MicromarketService {
           parentState,
           stateSlug: parentState ? slugifyMicromarket(parentState) : null,
           /** Whether the site builds a page for this at all. */
-          hasPage: stats.listings >= MICROMARKET_MIN_LISTINGS && parentCity !== null,
+          hasPage: stats.listings >= MICROMARKET_MIN_LISTINGS && parentCity !== null
+            && !isRetiredListingHub(`/listings/city/${hostCities.get(parentCity)}/${slug}`),
           /**
            * Which warehouses belong to this micromarket, so the website renders
            * its grid from this answer instead of re-matching tags to slugs. That
