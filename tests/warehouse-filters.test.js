@@ -35,6 +35,7 @@ fixtures.push(
   make(723, { city: ' Bengaluru ', totalSpaceSqft: [60000], micromarket: ['Tiny Place', 'Hoskote'] }),
   make(724, { city: 'Bengaluru', state: 'New Karnataka', totalSpaceSqft: [60000] }),
   make(725, { city: ' Bengaluru\t', totalSpaceSqft: [60000], micromarket: ['Hoskote', 'hoskote'] }),
+  make(726, { city: '', state: '', totalSpaceSqft: [60000] }),
 );
 for (const [offset, sizes] of [[], [5000, 100000], [5000, 15000], [10000], [25000], [0], null].entries()) {
   fixtures.push(make(800 + offset, { city: 'Range City', state: 'Range State', totalSpaceSqft: sizes,
@@ -272,7 +273,7 @@ test('every supported filter retains its matches below the inclusive cutoff, thr
     { city: 'Bengaluru', locationMatch: 'partial' }, { city: ['Bangalore', 'Bengaluru'] },
     { state: 'karnataka', locationMatch: 'exact' }, { state: 'Karnataka' }, { state: 'Karnataka,Delhi' },
     ...['hoskote', 'north-belt', 'tiny-place', 'alipur-budhpur', 'special-belt', 'depot-20', 'unknown-place']
-      .map(micromarket => ({ city: 'Bangalore', micromarket })),
+      .flatMap(micromarket => [{ city: 'Bangalore', micromarket }, { micromarket }]),
     ...['PEB', 'RCC', 'BTS', 'Shed', 'PEB,RCC', 'peb,Shed'].map(warehouseType => ({ warehouseType })),
     { warehouseType: ['PEB', 'RCC', 'PEB'] }, { zone: 'North' }, { zone: 'North,South' },
     { contactPerson: 'owner' }, { contactPerson: ['PRIVATE OWNER', 'absent'] },
@@ -314,21 +315,21 @@ test('every supported filter retains its matches below the inclusive cutoff, thr
   }
 });
 
-test('micromarket SQL matches the existing overview catalogue membership across tag spellings', async () => {
+test('micromarket-only SQL matches overview membership across cities and tag spellings', async () => {
   const catalogue = await markets.getMicromarkets({ bypassCache: true });
   for (const slug of ['hoskote', 'north-belt', 'tiny-place', 'alipur-budhpur', 'special-belt', 'depot-20']) {
     const market = catalogue.data.find(entry => entry.slug === slug);
     assert.ok(market, slug);
     const members = new Set(market.listingIds);
-    const expected = descending(visible.filter(row => members.has(row.id) && canonicalCity(row.city) === 'Bengaluru'));
-    const first = await read({ city: 'Bangalore', micromarket: slug }, 1, 500);
-    const second = await read({ city: 'Bangalore', micromarket: slug }, 2, 500);
+    const expected = descending(visible.filter(row => members.has(row.id)));
+    const first = await read({ micromarket: slug }, 1, 500);
+    const second = await read({ micromarket: slug }, 2, 500);
     assert.deepEqual([...ids(first), ...ids(second)], expected, slug);
     assert.equal(first.pagination.totalItems, expected.length, slug);
   }
   assert.equal(catalogue.data.find(entry => entry.slug === 'tiny-place').hasPage, false);
   for (const slug of ['unknown-place', 'xy', 'abcdefghijklmnopqrstuvwxyzabcdef']) {
-    const result = await read({ city: 'Bengaluru', micromarket: slug });
+    const result = await read({ micromarket: slug });
     assert.deepEqual(ids(result), [], slug);
     assert.equal(result.pagination.totalItems, 0);
   }
@@ -345,6 +346,30 @@ test('city, state, micromarket, type, Fire NOC and area combine before paginatio
   const result = await read(filters, 2);
   assert.deepEqual(ids(result), expected.slice(21, 42));
   assert.equal(result.pagination.totalItems, expected.length);
+});
+
+test('micromarket-only queries retain non-location filters and border listings through pagination', async () => {
+  const catalogue = await markets.getMicromarkets({ bypassCache: true });
+  const members = new Set(catalogue.data.find(entry => entry.slug === 'hoskote').listingIds);
+  for (const extra of [{}, { warehouseType: 'RCC', fireNocAvailable: true }]) {
+    const filters = { micromarket: 'hoskote', maxId: 726, minSpace: 50000, ...extra };
+    const expected = descending(visible.filter(row => members.has(row.id) && row.id <= filters.maxId
+      && row.totalSpaceSqft?.some(size => size >= filters.minSpace)
+      && (!extra.warehouseType || row.warehouseType === extra.warehouseType)
+      && (extra.fireNocAvailable === undefined || row.warehouseData?.fireNocAvailable === extra.fireNocAvailable)));
+    const found = [];
+    const totalPages = Math.ceil(expected.length / 21);
+    for (let page = 1; page <= totalPages + 1; page++) {
+      const result = await read(filters, page);
+      assert.deepEqual(result.pagination, { currentPage: page, pageSize: 21, totalItems: expected.length, totalPages });
+      assert.deepEqual(ids(result), expected.slice((page - 1) * 21, page * 21));
+      found.push(...ids(result));
+    }
+    assert.deepEqual(found, expected);
+    if (!extra.warehouseType) {
+      for (const borderId of [721, 722, 726]) assert.ok(found.includes(borderId), `border warehouse ${borderId}`);
+    }
+  }
 });
 
 test('exact geography supports all city aliases and excludes partial-name collisions', async () => {
@@ -389,7 +414,7 @@ test('controller validates malformed requests and forwards valid micromarket que
   for (const query of [{ page: '-1' }, { page: '2abc' }, { pageSize: '0' }, { page: ['1', '2'] },
     ...['0', '-1', '2893x', '1.5', '2147483648', ['1', '2'], {}].map(maxId => ({ maxId })),
     { minSpace: '-1' }, { minSpace: '5000.5' }, { maxSpace: '50000x' }, { minSpace: '20000', maxSpace: '10000' },
-    { minSpace: ['1000', '2000'] }, { micromarket: 'hoskote' }, { city: {}, micromarket: 'hoskote' },
+    { minSpace: ['1000', '2000'] }, { micromarket: ['hoskote'] }, { city: {}, micromarket: 'hoskote' },
     { city: 'Bengaluru', micromarket: 'bad/slug' }, { locationMatch: 'fuzzy' }, { fireNocAvailable: 'maybe' },
     { page: '2147483647', pageSize: '21' },
     ...['-', '0-10,', '100-10', '-1-100', '0-2147483648', '0-100.5', '0-10 OR true', '0-1,1-2,2-3,3-4,4-5']
@@ -402,7 +427,7 @@ test('controller validates malformed requests and forwards valid micromarket que
     assert.equal(typeof res.body.error, 'string');
   }
   const res = response();
-  await getWarehouses({ query: { city: 'Bengaluru', micromarket: 'tiny-place', pageSize: '21' },
+  await getWarehouses({ query: { micromarket: 'tiny-place', pageSize: '21' },
     headers: { 'cache-control': 'no-cache' } }, res);
   assert.equal(res.code, 200);
   assert.deepEqual(ids(res.body), [723]);
@@ -418,7 +443,7 @@ test('cache includes every filter and fresh reads bypass it without consulting a
   const cache = new Map();
   const get = t.mock.method(redis, 'get', async key => cache.get(key));
   const set = t.mock.method(redis, 'setEx', async (key, ttl, data) => { cache.set(key, data); });
-  const options = [{ city: 'Bengaluru', micromarket: 'tiny-place' },
+  const options = [{ micromarket: 'hoskote' }, { city: 'Bengaluru', micromarket: 'tiny-place' },
     { city: 'Bengaluru', micromarket: 'hoskote' }, { city: 'Bengaluru', minSpace: 50000 },
     { city: 'Bengaluru', locationMatch: 'exact' }, { city: 'Bengaluru' },
     { city: 'Range City', spaceRanges: '0-10000,50000-' }, { city: 'Range City', spaceRanges: '10000-25000,50000-' },

@@ -90,7 +90,7 @@ export function readWarehouseQuery(input = {}, requestedPage = 1, requestedSize 
   if (!absent(input.micromarket)) {
     const slug = text(input.micromarket, 'micromarket').toLowerCase();
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new WarehouseQueryError('micromarket must be a locality slug');
-    if (!filters.city?.length) throw new WarehouseQueryError('city is required with micromarket');
+    // A micromarket can span city boundaries; city is an optional extra filter.
     filters.micromarket = slug;
     filters.locationMatch = 'exact';
   }
