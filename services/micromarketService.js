@@ -227,8 +227,29 @@ const firstSize = (sizes) => {
   return typeof first === 'number' && first > 100 ? first : null;
 };
 
+/**
+ * The smallest monthly rent (rate x the card's size) a listing needs to count
+ * towards a computed figure. Below it the listing is a shop or a room rather
+ * than warehouse stock, and it pulls every rent, size and share towards a
+ * market the page is not about. It stays in the listing count and the grid.
+ * A listing with no parsed rate or size has no known rent and is not excluded
+ * on this ground.
+ *
+ * Mirrored as MIN_MONTHLY_RENT in wareongo-website src/lib/statListings.ts.
+ * Change both together.
+ */
+export const MIN_MONTHLY_RENT = 70000;
+
+/** Whether a listing counts towards computed figures: built stock not known to rent below MIN_MONTHLY_RENT. */
+export const countsInStats = (row) => {
+  if (isUnbuilt(row.warehouseType)) return false;
+  const rate = rateNumber(row.ratePerSqft);
+  const size = firstSize(row.totalSpaceSqft);
+  return rate === null || size === null || rate * size >= MIN_MONTHLY_RENT;
+};
+
 export function statsFor(rows) {
-  const built = rows.filter((r) => !isUnbuilt(r.warehouseType));
+  const built = rows.filter(countsInStats);
   const flooring = built.map((r) => flooringLabel(r.flooringType)).filter(Boolean);
 
   return {
@@ -263,7 +284,8 @@ export function statsFor(rows) {
 //   v5: parentState/stateSlug identify overview URLs.
 //   v6: peers include their listing path for the shared editorial template.
 //   v7: merged pages retire and the duplicate Aurangabad city is canonicalized.
-const CACHE_KEY = 'micromarkets:v7';
+//   v8: listings renting under MIN_MONTHLY_RENT a month leave every computed figure.
+const CACHE_KEY = 'micromarkets:v8';
 const CACHE_TTL_SECONDS = 600;
 
 class MicromarketService {

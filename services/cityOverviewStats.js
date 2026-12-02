@@ -1,4 +1,4 @@
-import { rateNumber, slugifyMicromarket, isNamedMicromarket, canonicalCity, slugifyCity } from './micromarketService.js';
+import { rateNumber, countsInStats, slugifyMicromarket, isNamedMicromarket, canonicalCity, slugifyCity } from './micromarketService.js';
 import { CITY_LOCALITY_GROUPS, LOCALITY_TABLE_MIN_TAGGED_LISTINGS, CITY_NEIGHBOURS, COMPARISON_CITIES } from './cityOverviewConfig.js';
 
 // A separate, versioned city contract. The shared state/micromarket derivation
@@ -87,7 +87,7 @@ const BANDS = [
 export function cityOverviewFor(rows, citySlug) {
   // Repeated locality tags or input rows cannot inflate any city total.
   const unique = [...new Map(rows.map(row => [row.id, row])).values()];
-  const stock = unique.filter(row => !unbuilt(row) && !underConstruction(row));
+  const stock = unique.filter(row => countsInStats(row) && !underConstruction(row));
   const summary = { ...cityStockStats(stock), listings: unique.length };
   const band = (min, max) => stock.filter(row => {
     const size = unitSize(row);
@@ -136,7 +136,8 @@ export function cityOverviewFor(rows, citySlug) {
   }
   return {
     version: 1, summary, nearbyLabel: 'Nearby cities',
-    excluded: { unbuilt: unique.filter(unbuilt).length, underConstruction: unique.filter(row => !unbuilt(row) && underConstruction(row)).length },
+    excluded: { unbuilt: unique.filter(unbuilt).length, underConstruction: unique.filter(row => !unbuilt(row) && underConstruction(row)).length,
+      belowMinimumRent: unique.filter(row => !unbuilt(row) && !underConstruction(row) && !countsInStats(row)).length },
     corridorMode: 'localities', corridors,
     localityTable: { eligible, taggedListings, baseListings, minTaggedListings: LOCALITY_TABLE_MIN_TAGGED_LISTINGS,
       grouping: definitions ? 'areas' : 'micromarkets' },

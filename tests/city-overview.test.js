@@ -13,7 +13,7 @@ test('city cohorts exclude unbuilt and construction, preserve decimals and recor
   const result = cityOverviewFor(rows, 'bengaluru');
   assert.equal(result.summary.listings, 6);
   assert.equal(result.summary.measured, 2);
-  assert.deepEqual(result.excluded, { unbuilt: 2, underConstruction: 2 });
+  assert.deepEqual(result.excluded, { unbuilt: 2, underConstruction: 2, belowMinimumRent: 0 });
   assert.deepEqual(result.summary.rent, { min: 21, median: 21.5, max: 22 });
   assert.deepEqual(result.summary.clearHeight, { min: 39, median: 39.5, max: 40 });
   assert.deepEqual(result.summary.docks, { min: 0, median: 1, max: 2 });
@@ -136,7 +136,7 @@ test('Bengaluru uses only the ten supplied tag groups, deduplicates within group
 test('one- and two-listing rows have counts only; three-listing rows retain rent, size and main build', () => {
   for (const count of [1, 2, 3]) {
     const rows = Array.from({ length: 25 }, (_, i) => row(i, 50000, { micromarket: ['Main Market'] }));
-    for (let i = 0; i < count; i++) rows.push(row(100 + i, [1000, 2000, 9000][i], {
+    for (let i = 0; i < count; i++) rows.push(row(100 + i, [10000, 20000, 90000][i], {
       micromarket: ['Small Market'], ratePerSqft: ['10', '20', '40'][i],
     }));
     const small = cityOverviewFor(rows, 'ahmedabad').corridors.find(c => c.slug === 'small-market');
@@ -147,14 +147,14 @@ test('one- and two-listing rows have counts only; three-listing rows retain rent
       assert.deepEqual(small.construction, []);
     } else {
       assert.deepEqual(small.rent, { min: 10, median: 20, max: 40 });
-      assert.deepEqual(small.size, { min: 1000, median: 2000, max: 9000 });
+      assert.deepEqual(small.size, { min: 10000, median: 20000, max: 90000 });
       assert.equal(small.construction[0].label, 'PEB');
     }
   }
 });
 
 test('gate and base count visible tagged inventory while row statistics keep the existing stock exclusions', () => {
-  const rows = [row(1, 1000, { ratePerSqft: '20' }), row(2, 2000, { ratePerSqft: '21' }), row(3, 3000, { ratePerSqft: '24' }),
+  const rows = [row(1, 10000, { ratePerSqft: '20' }), row(2, 20000, { ratePerSqft: '21' }), row(3, 30000, { ratePerSqft: '24' }),
     row(4, 900000, { warehouseType: 'BTS', ratePerSqft: '99' }),
     row(5, 900000, { warehouseType: 'Land', ratePerSqft: '99' }),
     row(6, 900000, { status: 'Under construction', ratePerSqft: '99' }),
@@ -167,7 +167,7 @@ test('gate and base count visible tagged inventory while row statistics keep the
   assert.equal(locality.listings, 3);
   assert.equal(locality.share, 12);
   assert.deepEqual(locality.rent, { min: 20, median: 21, max: 24 });
-  assert.deepEqual(locality.size, { min: 1000, median: 2000, max: 3000 });
+  assert.deepEqual(locality.size, { min: 10000, median: 20000, max: 30000 });
 });
 
 test('micromarket directory uses a three-listing display gate without inventing page links', () => {
@@ -229,7 +229,8 @@ test('400 adversarial inventories agree with independent membership sets, median
       rows.push(listing);
       if (selected.length) taggedIds.add(id);
       if (matches.size) coveredIds.add(id);
-      if (!excluded) for (const match of matches) {
+      const belowMinimumRent = price !== null && size !== null && price * size < 70000;
+      if (!excluded && !belowMinimumRent) for (const match of matches) {
         if (!membership.has(match)) membership.set(match, new Map());
         membership.get(match).set(id, { price, size });
       }
@@ -286,4 +287,21 @@ test('cross-state comparison uses each city’s new summary while neighbours and
   assert.deepEqual(bengaluru.nearbyCities.map(c => c.slug), ['mysuru']);
   for (const peer of bengaluru.comparisonCities) assert.equal(peer.medianRent, cities.find(c => c.slug === peer.slug).cityOverview.summary.rent.median);
   assert.deepEqual(cities[0].peers, ['unchanged']);
+});
+
+test('listings renting under Rs 70,000 a month stay in counts and leave every computed figure', () => {
+  const rows = [row(1, 2000, { ratePerSqft: '30' }), row(2, 3500, { ratePerSqft: '20', fireNocAvailable: true }),
+    row(3, 2000, { ratePerSqft: '35' }), row(4, 3000, { ratePerSqft: 'on request' }), row(5, 40000, { ratePerSqft: '25' })];
+  // 60,000 and 70,000 a month: the first is out, the boundary is in; no rate means no known rent.
+  const stats = statsFor(rows);
+  assert.equal(stats.listings, 5);
+  assert.equal(stats.measured, 4);
+  assert.deepEqual(stats.rent, { min: 20, median: 25, max: 35 });
+  assert.equal(stats.size.min, 2000);
+  assert.equal(stats.fireNoc, 1);
+  const city = cityOverviewFor(rows, 'bengaluru');
+  assert.equal(city.summary.listings, 5);
+  assert.equal(city.summary.measured, 4);
+  assert.deepEqual(city.excluded, { unbuilt: 0, underConstruction: 0, belowMinimumRent: 1 });
+  assert.equal(statsFor([row(6, 2000, { ratePerSqft: '30', warehouseType: 'BTS' })]).measured, 0);
 });

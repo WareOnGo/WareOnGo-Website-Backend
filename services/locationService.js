@@ -194,7 +194,8 @@ function attachNearbyStates(states) {
 //   v3: nearbyStates on states
 //   v4: gated locality tables with overlapping tag membership
 // v5 merges Chhatrapati Sambhajinagar / Aurangabad into Aurangabad.
-const CACHE_KEY = 'locations:v5';
+// v6 drops listings renting under MIN_MONTHLY_RENT a month from every computed figure.
+const CACHE_KEY = 'locations:v6';
 const CACHE_TTL_SECONDS = 600;
 
 class LocationService {
