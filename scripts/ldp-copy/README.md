@@ -33,11 +33,10 @@ overwritten, including editorial content. `ai_description` is untouched. Staged
 warehouses have storage available but are not included in this live-record
 backfill. Claims and verifier notes stay in private run artifacts.
 
-The website currently continues rendering its existing templates. Website
-integration is a separate next step: use valid generated blocks when available,
-and retain the corresponding existing template for missing, malformed, stale or
-inadequate blocks. JSON presence alone must not become a rendering quality check.
-Do not remove the template helpers during that work.
+The website renders complete generated blocks when available and retains the
+existing template for missing or malformed sets. The original 2 December run
+below used strict editorial gates; the 3 December full-cohort approval supersedes
+its length and uniqueness requirements, as described at the end of this document.
 
 ## Preparation and gates
 
@@ -172,9 +171,10 @@ versions, review notes and unknown keys are not included in the API response.
 The legacy description, list endpoint and specification sheet are unchanged.
 
 The approved frontend uses the existing description column, with H3 headings
-for Location & access and optional Who this suits. It checks the tier-specific
-lengths and FAQ structure before replacing the description, FAQs and metadata
-as a set. Empty or inadequate copy retains the existing templates. Both the
+for Location & access and optional Who this suits. It checks nonempty plain text
+and FAQ structure before replacing the description, FAQs and metadata as a set.
+Concise descriptions and metadata are accepted regardless of tier length ranges.
+Missing or malformed copy retains the existing templates. Both the
 visible FAQ answers and FAQPage JSON-LD use the same selected set.
 
 Release the backend first, then rebuild the static frontend using the updated
@@ -189,3 +189,49 @@ as part of this backfill.
 
 API references: [Batch](https://developers.openai.com/api/docs/guides/batch) and
 [model documentation](https://developers.openai.com/api/docs/models/gpt-6.2-sol).
+
+## 3 December: publish the full original cohort
+
+The owner explicitly approved all 1,399 original cohort records after seeing the
+137 visible results of the first release. Keep the 150 existing copies and fill
+the remaining 1,249 with concise, source-backed copy. Word counts, shared phrases,
+metadata character counts and rare-fact scores no longer block publication.
+The original cohort has 1,234 visible records and 165 hidden records. Copy storage
+does not change visibility, indexing flags, specifications or legacy descriptions.
+
+`writer-full-cohort.md` and `full_cohort.py` implement this separate policy as
+`ldp-prd-2026-12-03-concise-v1`. They reuse the cleaned fact sheets only when the
+current source hash still matches. No contacts, pins or stale market comparisons
+are sent. The Batch output includes private field-to-fact evidence. Validation
+checks structure, nonempty plain text, supported numbers, FAQ topics and evidence
+IDs; it does not claim an independent model review or full semantic verification.
+Provider/structural failures get a targeted correction job without repeating
+successful requests. No empty or declined generation result is published.
+
+Use a fresh run directory containing `sources.json` from a read-only export of
+the explicit original cohort. Never rerun `finish.py` against this new policy.
+
+```bash
+export LDP_COPY_RUN_DIR=/path/to/new/full-cohort-run
+python scripts/ldp-copy/full_cohort.py prepare concise-01 --original-records /path/to/original/catalog-v2-01/records.json
+python scripts/ldp-copy/batch.py submit concise-01
+python scripts/ldp-copy/batch.py poll concise-01
+python scripts/ldp-copy/full_cohort.py validate concise-01
+# Only if validation identifies failed requests:
+python scripts/ldp-copy/full_cohort.py prepare concise-02 --retry-of concise-01
+python scripts/ldp-copy/batch.py submit concise-02
+python scripts/ldp-copy/batch.py poll concise-02
+python scripts/ldp-copy/full_cohort.py validate concise-02
+# Include the correction job only if one was needed:
+python scripts/ldp-copy/full_cohort.py import concise-01 concise-02
+python scripts/ldp-copy/full_cohort.py import concise-01 concise-02 --apply
+```
+
+The importer requires a valid result for every missing cohort ID before writing.
+It locks each chunk's warehouse and source rows, rechecks source hashes, writes
+only SQL-null copy, checks the JSONB readback and source preservation, and saves
+a resumable audit. Concurrent source/editorial changes abort rather than being
+overwritten. Existing descriptions are preserved. Rebuild the static frontend
+after importing, then compare all visible cohort pages with their stored copy.
+
+Tests: `python -m unittest discover -s scripts/ldp-copy -p 'test*.py'`.
