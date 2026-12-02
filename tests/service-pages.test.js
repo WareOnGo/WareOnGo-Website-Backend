@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import prisma from '../models/prismaClient.js';
 import { getServicePages, getServicePage, SERVICE_SLUGS } from '../controllers/servicePageController.js';
 
-const page = slug => ({ slug, title: 'Approved service', seoTitle: 'SEO', description: 'Description', summary: 'Introduction', keywords: [], blocks: [{ kind: 'p', text: 'Approved writing' }], faqs: [] });
+const page = slug => ({ slug, title: 'Approved service', seoTitle: 'SEO', description: 'Description', summary: 'Introduction', keywords: [], blocks: [{ kind: 'p', text: 'Approved writing' }], faqs: [],
+  author: null, thumbnail: null, related: [], datePublished: null, dateModified: null, sortOrder: 0 });
 const response = () => ({ code: 200, headers: {}, set(k, v) { this.headers[k] = v; return this; },
   status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } });
 function mock(t, method, fn) {
@@ -12,14 +13,15 @@ function mock(t, method, fn) {
   t.after(() => { prisma.servicePage[method] = original; });
   return prisma.servicePage[method];
 }
-test('public API exposes written approved revisions, with no drafts or blog metadata', async t => {
+test('public API exposes all 23 approved slots and blog fields without private drafts', async t => {
   const query = mock(t, 'findMany', async () => SERVICE_SLUGS.map(slug => ({ slug,
-    publishedContent: { ...page(slug), author: 'Author', privateField: 'secret' }, draftContent: { title: 'Private draft' },
+    publishedContent: { ...page(slug), privateField: 'secret' }, draftContent: { title: 'Private draft' },
   })));
   const res = response(); await getServicePages({}, res);
   assert.equal(res.code, 200); assert.equal(res.headers['Cache-Control'], 'no-store');
   assert.deepEqual(query.mock.calls[0].arguments[0].select, { slug: true, publishedContent: true });
   assert.deepEqual(res.body.data, SERVICE_SLUGS.map(page));
+  assert.equal(res.body.data.length, 23);
 });
 test('missing, unpublished, blank and heading-only pages produce an empty collection', async t => {
   mock(t, 'findMany', async () => [

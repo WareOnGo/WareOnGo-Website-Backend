@@ -1,0 +1,26 @@
+// Mirror the fixed CMS slots. Existing service URLs remain stable.
+export const SERVICE_SLUGS = [
+  "manufacturing-industrial",
+  "retail-d2c-brands",
+  "startups-msmes",
+  "3pl-providers",
+  "owners",
+  "e-commerce",
+  "quick-commerce",
+  "automotive",
+  "aviation",
+  "electronics-appliances",
+  "construction-materials",
+  "renewable-energy",
+  "pharmaceutical",
+  "fmcg",
+  "warehouse-search",
+  "build-to-suit",
+  "on-demand-warehousing",
+  "industrial-commercial-land",
+  "find-3pl-partner",
+  "lease-negotiation",
+  "buy-and-sale",
+  "project-management",
+  "compliance-procurement"
+];

@@ -1,6 +1,7 @@
 import prisma from '../models/prismaClient.js';
 
-export const SERVICE_SLUGS = ['warehouse-search', 'build-to-suit', 'lease-negotiation', 'compliance-procurement'];
+import { SERVICE_SLUGS } from '../services/serviceCatalog.js';
+export { SERVICE_SLUGS } from '../services/serviceCatalog.js';
 const written = value => typeof value === 'string' && value.trim().length > 0;
 
 // A title, image or empty block is not a written service page. This also
@@ -16,6 +17,8 @@ export function hasServiceWriting(content) {
 const toPublic = ({ slug, publishedContent: p }) => ({
   slug, title: p.title, seoTitle: p.seoTitle, description: p.description,
   summary: p.summary, keywords: p.keywords, blocks: p.blocks, faqs: p.faqs,
+  author: p.author ?? null, thumbnail: p.thumbnail ?? null, related: p.related ?? [],
+  datePublished: p.datePublished ?? null, dateModified: p.dateModified ?? null, sortOrder: p.sortOrder ?? 0,
 });
 const eligible = row => SERVICE_SLUGS.includes(row.slug) && row.publishedContent?.slug === row.slug && hasServiceWriting(row.publishedContent);
 
