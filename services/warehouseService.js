@@ -15,7 +15,8 @@ class WarehouseService {
     const { filters, page, pageSize } = query;
     // Cache listing fields only. Approval/membership are re-read on every request.
     // v10 includes both spellings during the locality rename and the city merge.
-    const cacheKey = `warehouses:v10-location-aliases:page:${page}:size:${pageSize}:filters:${JSON.stringify(filters)}`;
+    // v11 adds the per-warehouse indexed flag.
+    const cacheKey = `warehouses:v11-indexed:page:${page}:size:${pageSize}:filters:${JSON.stringify(filters)}`;
 
     // Try to get data from Redis cache first
     if (!bypassCache) {
@@ -62,6 +63,8 @@ class WarehouseService {
         // Prisma @updatedAt (status_updated_at) — exposed as updatedAt so the
         // sitemap can emit honest <lastmod> values.
         updatedAt: w.statusUpdatedAt,
+        // false: leave the page out of the sitemap. Missing (older rows/fixtures) is indexed.
+        indexed: w.indexed !== false,
         // Coordinates blurred to 2 decimals (~1.1 km) — micro-market without
         // the exact plot.
         latitude: roundCoord(w.warehouseData?.latitude),

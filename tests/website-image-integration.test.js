@@ -21,7 +21,7 @@ before(async()=>{
   for(const [name,type] of Object.entries({address:'text',city:'text',state:'text',postalCode:'text',
     totalSpaceSqft:'int[]',clearHeightFt:'text',compliances:'text',otherSpecifications:'text',ratePerSqft:'text',
     warehouseType:'text',zone:'text',micromarket:'text[]',status_updated_at:'timestamp',createdAt:'timestamp',
-    numberOfDocks:'text',flooringType:'text',status:'text',availability:'text'})) {
+    numberOfDocks:'text',flooringType:'text',status:'text',availability:'text',indexed:'boolean'})) {
     await prisma.$executeRawUnsafe(`ALTER TABLE "Warehouse" ADD COLUMN IF NOT EXISTS "${name}" ${type}`);
   }
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "WarehouseData" (id serial PRIMARY KEY,"warehouseId" int UNIQUE,

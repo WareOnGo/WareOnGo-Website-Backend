@@ -198,6 +198,7 @@ export async function getWarehouseById(req, res) {
         ratePerSqft: true,
         createdAt: true,
         statusUpdatedAt: true,
+        indexed: true,
         ldp_copy: true,
         warehouseData: {
           select: {
@@ -235,6 +236,8 @@ export async function getWarehouseById(req, res) {
       ratePerSqft: warehouse.ratePerSqft,
       createdAt: warehouse.createdAt,
       ldp_copy: publicWarehouseCopy(warehouse.ldp_copy),
+      // false: the page renders with robots noindex,follow.
+      indexed: warehouse.indexed !== false,
       // Prisma @updatedAt (status_updated_at) — exposed as updatedAt so the
       // frontend can emit honest sitemap <lastmod> and schema dateModified.
       updatedAt: warehouse.statusUpdatedAt,

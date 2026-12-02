@@ -173,7 +173,7 @@ export function warehouseQueries({ filters, page, pageSize }) {
       w.id, w.address, w.city, w.state, w."totalSpaceSqft", w."clearHeightFt",
       w.compliances, w."otherSpecifications", w."ratePerSqft",
       w."warehouseType", w.zone, w.micromarket,
-      w.status_updated_at AS "statusUpdatedAt", w."numberOfDocks", w."flooringType",
+      w.status_updated_at AS "statusUpdatedAt", w.indexed, w."numberOfDocks", w."flooringType",
       CASE WHEN d.id IS NULL THEN NULL ELSE json_build_object(
         'fireNocAvailable', d."fireNocAvailable", 'fireSafetyMeasures', d."fireSafetyMeasures",
         'latitude', d.latitude, 'longitude', d.longitude

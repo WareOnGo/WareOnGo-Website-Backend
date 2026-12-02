@@ -107,6 +107,8 @@ model Warehouse {
   statusUpdatedAt             DateTime?             @updatedAt @map("status_updated_at")
   id                          Int                   @id @default(autoincrement())
   visibility                  Boolean?              @default(false)
+  /// Search indexing for the public page; false emits robots noindex and leaves it out of the sitemap.
+  indexed                     Boolean               @default(true)
   media                       Json?
   alt_phone_number            String?
   land_parcel_size            String?

@@ -94,7 +94,8 @@ before(async () => {
   await prisma.$executeRaw`ALTER TABLE "Warehouse"
     ADD COLUMN IF NOT EXISTS media jsonb,
     ADD COLUMN IF NOT EXISTS status text,
-    ADD COLUMN IF NOT EXISTS availability text`;
+    ADD COLUMN IF NOT EXISTS availability text,
+    ADD COLUMN IF NOT EXISTS indexed boolean NOT NULL DEFAULT true`;
   await prisma.$executeRaw`TRUNCATE "WarehouseData", "Warehouse" RESTART IDENTITY`;
   await prisma.$executeRaw(Prisma.sql`INSERT INTO "Warehouse" (
     id, city, state, visibility, "warehouseType", address, zone, compliances,
@@ -454,7 +455,7 @@ test('cache includes every filter and fresh reads bypass it without consulting a
   const originals = [];
   for (const filter of options) originals.push(await warehouses.getWarehouses(filter, 1, 21));
   assert.equal(cache.size, options.length);
-  assert.ok([...cache.keys()].every(key => key.startsWith('warehouses:v10-location-aliases:')));
+  assert.ok([...cache.keys()].every(key => key.startsWith('warehouses:v11-indexed:')));
   for (let i = 0; i < options.length; i++) {
     assert.deepEqual(JSON.parse(JSON.stringify(await warehouses.getWarehouses(options[i], 1, 21))), JSON.parse(JSON.stringify(originals[i])));
   }
