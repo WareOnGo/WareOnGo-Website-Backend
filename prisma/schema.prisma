@@ -96,6 +96,8 @@ model Warehouse {
   clearHeightFt               String?
   compliances                 String
   otherSpecifications         String?
+  /// Structured LDP copy; generated and validated offline. Null retains template fallback.
+  ldp_copy                    Json?                 @db.JsonB
   ratePerSqft                 String
   availability                String?
   uploadedBy                  String
@@ -422,6 +424,8 @@ model StagedWarehouse {
   clearHeightFt               String?
   compliances                 String?
   otherSpecifications         String?
+  /// Structured LDP copy mirrored for staged warehouse records.
+  ldp_copy                    Json?                 @db.JsonB
   ratePerSqft                 String?
   availability                String?
   uploadedBy                  String?

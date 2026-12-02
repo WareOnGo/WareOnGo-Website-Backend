@@ -1,3 +1,4 @@
+import { publicWarehouseCopy } from '../services/warehouseCopy.js';
 import pipeline from '../services/imagePipelineRepository.cjs';
 import gallery from '../services/websiteImageGallery.cjs';
 import { requestCacheOptions } from '../utils/requestCacheOptions.js';
@@ -197,6 +198,7 @@ export async function getWarehouseById(req, res) {
         ratePerSqft: true,
         createdAt: true,
         statusUpdatedAt: true,
+        ldp_copy: true,
         warehouseData: {
           select: {
             fireNocAvailable: true,
@@ -232,6 +234,7 @@ export async function getWarehouseById(req, res) {
       otherSpecifications: warehouse.otherSpecifications,
       ratePerSqft: warehouse.ratePerSqft,
       createdAt: warehouse.createdAt,
+      ldp_copy: publicWarehouseCopy(warehouse.ldp_copy),
       // Prisma @updatedAt (status_updated_at) — exposed as updatedAt so the
       // frontend can emit honest sitemap <lastmod> and schema dateModified.
       updatedAt: warehouse.statusUpdatedAt,
