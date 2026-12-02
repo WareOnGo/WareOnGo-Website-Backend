@@ -1,4 +1,5 @@
 import emailjs from '@emailjs/nodejs';
+import { warehousePhotoRequestDetails } from './warehouseEnquirySource.js';
 
 const NOTIFICATION_RECIPIENTS = [
   'ranita@wareongo.com',
@@ -91,6 +92,7 @@ class NotificationService {
   }
 
   formatEnquiryEmail(enquiryData) {
+    const photoRequest = warehousePhotoRequestDetails(enquiryData.source);
     const subject = `New Enquiry - ID: ${enquiryData.id}`;
     const message = `
 NEW ENQUIRY RECEIVED
@@ -104,7 +106,7 @@ Name:           ${enquiryData.name || 'N/A'}
 Company:        ${enquiryData.companyName || 'Not provided'}
 Phone:          ${enquiryData.phoneNumber || 'N/A'}
 Email:          ${enquiryData.email || 'Not provided'}
-Source:         ${enquiryData.source || 'N/A'}
+Source:         ${enquiryData.source || 'N/A'}${photoRequest ? `\nRequest:        ${photoRequest}` : ''}
 
 RECORD INFORMATION
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

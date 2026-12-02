@@ -4,24 +4,24 @@ import prisma from '../models/prismaClient.js';
 import { createEnquiry } from '../controllers/enquiryController.js';
 import notificationService from '../utils/notificationService.js';
 import sheetsService from '../utils/sheetsService.js';
-import crmService from '../utils/crmService.js';
+import crmService, { buildCrmOpportunity } from '../utils/crmService.js';
 
 const response = () => ({ code: 200, status(code) { this.code = code; return this; },
   json(body) { this.body = body; return this; } });
 const contact = { name: ' Enquiry Test ', phoneNumber: '9876543210', email: null };
 
 function mockServices(t) {
-  t.mock.method(crmService, 'sendLead', async () => ({ success: true }));
+  const crm = t.mock.method(crmService, 'sendLead', async () => ({ success: true }));
   const originalCreate = prisma.enquiry.create;
   const create = t.mock.fn(async ({ data }) => ({ id: 1, ...data }));
   prisma.enquiry.create = create;
   t.after(() => { prisma.enquiry.create = originalCreate; });
   const notify = t.mock.method(notificationService, 'sendEnquiryNotification', async () => ({ success: true }));
   const sheet = t.mock.method(sheetsService, 'appendEnquiry', async () => ({ success: true }));
-  return { create, notify, sheet };
+  return { create, notify, sheet, crm };
 }
 
-for (const source of ['warehouse-card-123-callback', 'warehouse-detail-456-callback', 'warehouse-card-123-enquiry']) {
+for (const source of ['warehouse-card-123-callback', 'warehouse-detail-456-callback', 'warehouse-card-123-enquiry', 'warehouse-card-123-request-photos']) {
   test(`${source} rejects missing, blank and non-string company names before saving`, async t => {
     const mocks = mockServices(t);
     for (const companyName of [undefined, null, '', '  \t ', 42, {}, []]) {
@@ -47,6 +47,7 @@ for (const source of ['warehouse-card-123-callback', 'warehouse-detail-456-callb
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(mocks.notify.mock.calls[0].arguments[0], res.body);
     assert.deepEqual(mocks.sheet.mock.calls[0].arguments[0], res.body);
+    assert.deepEqual(mocks.crm.mock.calls[0].arguments.slice(0, 2), ['enquiry', res.body]);
   });
 }
 
@@ -59,6 +60,24 @@ test('navbar and other general contact enquiries still accept no company name', 
     assert.equal(res.body.companyName, null);
   }
   await new Promise(resolve => setImmediate(resolve));
+});
+
+test('photo requests retain the warehouse ID and readable intent in CRM, email and Sheets', async t => {
+  const append = t.mock.method(sheetsService, 'appendRow', async () => ({ success: true }));
+  for (const warehouseId of ['123', '456']) {
+    const source = `warehouse-card-${warehouseId}-request-photos`;
+    const record = { id: 1, ...contact, companyName: 'Example Logistics', source };
+    const description = `Request photos for warehouse #${warehouseId}`;
+    const crm = buildCrmOpportunity('enquiry', record, { gclid: 'photo-click', pagePath: '/listings' });
+    assert.ok(crm.description.includes(`Request: ${description}`));
+    assert.ok(crm.description.includes(`Warehouse: https://wareongo.com/warehouse/${warehouseId}`));
+    assert.equal(crm.leadSource, 'WEBSITE_GOOGLE_ADS');
+    assert.equal(crm.gclidGoogleAds, 'photo-click');
+    assert.ok(notificationService.formatEnquiryEmail(record).message.includes(description));
+    await sheetsService.appendEnquiry(record);
+    assert.equal(append.mock.calls.at(-1).arguments[1].source, source);
+  }
+  assert.doesNotMatch(buildCrmOpportunity('enquiry', { ...contact, source: 'warehouse-card-123-callback' }).description, /Request photos/);
 });
 
 test('general contact enquiries reject invalid company types', async t => {

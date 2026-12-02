@@ -4,6 +4,7 @@ import { sanitizeForJSON } from '../utils/serialize.js';
 import notificationService from '../utils/notificationService.js';
 import sheetsService from '../utils/sheetsService.js';
 import crmService from '../utils/crmService.js';
+import { parseWarehouseEnquirySource } from '../utils/warehouseEnquirySource.js';
 
 export async function createEnquiry(req, res) {
   try {
@@ -32,7 +33,7 @@ export async function createEnquiry(req, res) {
       return res.status(400).json({ error: 'Invalid or missing `source`' });
     }
 
-    const warehouseEnquiry = /^warehouse-(?:card|detail)-\d+-(?:callback|enquiry)$/.test(source.trim());
+    const warehouseEnquiry = parseWarehouseEnquirySource(source);
     if (companyName != null && typeof companyName !== 'string') {
       return res.status(400).json({ error: 'Invalid `companyName`' });
     }

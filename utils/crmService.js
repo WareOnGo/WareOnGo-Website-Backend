@@ -1,5 +1,6 @@
 import { parsePhoneNumberWithError } from 'libphonenumber-js/max';
 import isEmail from 'validator/lib/isEmail.js';
+import { warehousePhotoRequestDetails } from './warehouseEnquirySource.js';
 
 const text = value => typeof value === 'string' && !/[\u0000\uD800-\uDFFF]/u.test(value) ? value.trim() : '';
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -83,6 +84,7 @@ export function buildCrmOpportunity(type, record = {}, context = {}) {
     ['Website reference', reference], ['Source', firstValue(record.source, source)], ['Submitted at', formattedDate(date) || date],
     ['Name', rawName], ['Company', rawCompany], ['Phone', rawPhone], ['Email', rawEmail], ['Preferred location', rawLocation],
     ['Warehouse', warehouseId ? `https://wareongo.com/warehouse/${warehouseId}` : ''],
+    ['Request', warehousePhotoRequestDetails(source)],
     ['Page', /^\/(?!\/)[^?#\\\x00-\x20\x7f]{0,500}$/.test(pagePath) ? `https://wareongo.com${pagePath}` : ''],
     ['Google click ID', context.gclid], ['Requirements', requirements],
   ];
