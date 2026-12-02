@@ -174,6 +174,7 @@ export function warehouseQueries({ filters, page, pageSize }) {
       w.compliances, w."otherSpecifications", w."ratePerSqft",
       w."warehouseType", w.zone, w.micromarket,
       w.status_updated_at AS "statusUpdatedAt", w.indexed, w."numberOfDocks", w."flooringType",
+      w.ldp_copy ->> 'generated_at' AS "copyGeneratedAt",
       CASE WHEN d.id IS NULL THEN NULL ELSE json_build_object(
         'fireNocAvailable', d."fireNocAvailable", 'fireSafetyMeasures', d."fireSafetyMeasures",
         'latitude', d.latitude, 'longitude', d.longitude

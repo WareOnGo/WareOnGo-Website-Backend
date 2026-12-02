@@ -15,3 +15,13 @@ export function publicWarehouseCopy(copy) {
     faqs: copy.faqs.map(({ q, a }) => ({ q, a })), meta: copy.meta,
   };
 }
+
+// Content changes include offline JSONB imports, which intentionally leave the
+// source record's status_updated_at untouched. Ignore missing/invalid dates.
+export function warehouseContentUpdatedAt(sourceUpdatedAt, copyGeneratedAt) {
+  const dates = [sourceUpdatedAt, copyGeneratedAt]
+    .filter(value => typeof value === 'string' || value instanceof Date)
+    .map(value => new Date(value).getTime())
+    .filter(Number.isFinite);
+  return dates.length ? new Date(Math.max(...dates)).toISOString() : null;
+}

@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { publicWarehouseCopy } from '../services/warehouseCopy.js';
+import { publicWarehouseCopy, warehouseContentUpdatedAt } from '../services/warehouseCopy.js';
 
 const publicCopy = { about: 'Reviewed warehouse description.', location: 'Reviewed location and access.',
   fit: null, faqs: [{ q: 'What is the carpet area?', a: 'The carpet area is 10,000 sq ft.' },
@@ -8,6 +8,15 @@ const publicCopy = { about: 'Reviewed warehouse description.', location: 'Review
 const stored = { ...publicCopy, facts_hash: 'a'.repeat(64), generated_at: '2026-12-02T10:00:00Z',
   prompt_version: 'ldp-prd-2026-12-02-v2', claims: ['PRIVATE'], source: { contact: 'PRIVATE' },
   faqs: publicCopy.faqs.map(item => ({ ...item, evidence: 'PRIVATE' })) };
+
+test('content modification date takes the newer source or copy date without inventing freshness', () => {
+  assert.equal(warehouseContentUpdatedAt('2026-08-26T12:00:00Z', stored.generated_at), '2026-12-02T10:00:00.000Z');
+  assert.equal(warehouseContentUpdatedAt(new Date('2026-12-04T12:00:00Z'), stored.generated_at), '2026-12-04T12:00:00.000Z');
+  assert.equal(warehouseContentUpdatedAt('2026-08-26T12:00:00Z', null), '2026-08-26T12:00:00.000Z');
+  assert.equal(warehouseContentUpdatedAt('2026-08-26T12:00:00Z', 'invalid'), '2026-08-26T12:00:00.000Z');
+  assert.equal(warehouseContentUpdatedAt(undefined, stored.generated_at), '2026-12-02T10:00:00.000Z');
+  assert.equal(warehouseContentUpdatedAt(null, 'invalid'), null);
+});
 
 test('public copy carries only reviewed text, never source/audit data', () => {
   assert.deepEqual(publicWarehouseCopy(stored), publicCopy);
@@ -49,8 +58,24 @@ test('detail HTTP selects the JSON and serializes the same public projection', a
   await getWarehouseById({ params: { id: '2208' }, headers: {} }, res);
   assert.notEqual(res.code, 500);
   assert.deepEqual(res.body.ldp_copy, publicCopy);
+  assert.equal(res.body.updatedAt, '2026-12-02T10:00:00.000Z');
   assert.ok(!JSON.stringify(res.body).includes('PRIVATE'));
   assert.equal(res.body.ai_description, undefined);
+});
+
+test('list API exposes the content date and keeps raw copy metadata private', async t => {
+  const { default: warehouses } = await import('../services/warehouseService.js');
+  stub(t, db, '$queryRaw', async query => {
+    if (query.text.includes('count(*)')) return [{ total: 1 }];
+    assert.match(query.text, /ldp_copy\s*->>\s*'generated_at'/);
+    return [{ id: 2208, statusUpdatedAt: new Date('2026-08-26T12:00:00Z'), copyGeneratedAt: stored.generated_at }];
+  });
+  stub(t, db, '$transaction', async queries => Promise.all(queries));
+  stub(t, db, '$queryRawUnsafe', async () => []);
+  const result = await warehouses.getWarehouses({}, 1, 10, { bypassCache: true });
+  assert.equal(result.data[0].updatedAt, '2026-12-02T10:00:00.000Z');
+  assert.equal(result.data[0].copyGeneratedAt, undefined);
+  assert.equal(result.data[0].ldp_copy, undefined);
 });
 
 test('detail HTTP keeps missing/malformed copy nullable and hidden records unavailable', async t => {

@@ -43,8 +43,14 @@ def content_hash(sheet):
 
 def numeric_values(value):
     # Decimal comparison tolerates Indian/Western grouping without unit conversion.
+    # Walk fact containers before parsing: JSON array separators are not thousands
+    # separators (e.g. the facts [18, 6] must not become the number 186).
+    if isinstance(value, dict):
+        return set().union(*(numeric_values(v) for v in value.values()))
+    if isinstance(value, (list, tuple)):
+        return set().union(*(numeric_values(v) for v in value))
     return {Decimal(n.replace(',', '')) for n in
-            re.findall(r'\d[\d,]*(?:\.\d+)?', canonical(value))}
+            re.findall(r'\d[\d,]*(?:\.\d+)?', str(value))}
 
 
 def fields(output):
@@ -79,6 +85,11 @@ def issues(record, output):
             problems.append(f'{target}:missing_evidence')
             continue
         allowed_numbers = numeric_values([facts[key]['value'] for key in ids])
+        if 'area_options' in ids:
+            options = facts['area_options']['value']
+            # Counts of explicitly supplied options are supported derivations;
+            # their sum and any inferred floor/block layout are not.
+            allowed_numbers.update([len(options), *Counter(options).values()])
         if numeric_values(text) - allowed_numbers:
             problems.append(f'{target}:unsupported_number')
     if len({f['q'].strip().lower() for f in output['faqs']}) != len(output['faqs']):
@@ -118,6 +129,10 @@ def prepare(original_records, name, retry=None):
         sheet = dict(r['sheet'])
         if retry:
             sheet['correction_needed'] = checked['records'][str(r['warehouse_id'])]['issues']
+            sheet['correction_instruction'] = (
+                'Return exactly the supplied FAQ topics, no extra empty FAQ. '
+                'Cite at least one valid fact ID for every question and answer, '
+                'including the final FAQ. Check every digit against the facts.')
         requests.append({'custom_id': f'{name}-w{r["warehouse_id"]}-{content_hash(r["sheet"])[:12]}',
                          'method': 'POST', 'url': '/v1/responses', 'body': {
                              'model': MODEL, 'instructions': prompt, 'input': canonical(sheet),

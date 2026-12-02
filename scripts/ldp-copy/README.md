@@ -203,7 +203,7 @@ does not change visibility, indexing flags, specifications or legacy description
 `ldp-prd-2026-12-03-concise-v1`. They reuse the cleaned fact sheets only when the
 current source hash still matches. No contacts, pins or stale market comparisons
 are sent. The Batch output includes private field-to-fact evidence. Validation
-checks structure, nonempty plain text, supported numbers, FAQ topics and evidence
+checks structure, nonempty plain text, supported numbers, FAQ counts and evidence
 IDs; it does not claim an independent model review or full semantic verification.
 Provider/structural failures get a targeted correction job without repeating
 successful requests. No empty or declined generation result is published.
@@ -235,3 +235,11 @@ overwritten. Existing descriptions are preserved. Rebuild the static frontend
 after importing, then compare all visible cohort pages with their stored copy.
 
 Tests: `python -m unittest discover -s scripts/ldp-copy -p 'test*.py'`.
+
+The list and detail APIs now expose `updatedAt` as the later of the warehouse's
+source edit timestamp and `ldp_copy.generated_at`. The list query selects only
+that JSON timestamp, not the copy/audit payload. Cache namespace
+`warehouses:v12-content-date` prevents older cached dates from reaching the next
+build. The frontend uses this date for warehouse sitemap `lastmod` and schema
+`dateModified`; it omits unknown sitemap dates instead of substituting build time.
+Database source timestamps are not rewritten for copy publication.

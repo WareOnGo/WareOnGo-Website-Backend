@@ -1,5 +1,5 @@
 import unittest
-from full_cohort import VERSION, content_hash, fact_sheet, issues, write_action
+from full_cohort import VERSION, content_hash, fact_sheet, issues, numeric_values, write_action
 from test_pipeline import record, row
 
 
@@ -28,9 +28,21 @@ def fixture():
 
 
 class ConciseCopyTests(unittest.TestCase):
+    def test_numeric_facts_stay_separate_from_json_array_delimiters(self):
+        self.assertEqual(numeric_values([[100000], 18, 6, '5 tonnes/sq m']),
+                         numeric_values('1,00,000 sq ft at 18 with 6 docks and 5 tonnes/sq m'))
+
     def test_short_factual_copy_and_metadata_are_accepted(self):
         r, output, _ = fixture()
         self.assertEqual(issues(r, output), [])
+
+    def test_counts_of_size_options_are_allowed_but_summed_area_is_not(self):
+        r, output, _ = fixture()
+        r['sheet']['facts']['area_options']['value'] = [10000, 10000, 20000]
+        output['about'] = 'There are 3 separate size options, including 2 of 10,000 sq ft.'
+        self.assertEqual(issues(r, output), [])
+        output['about'] = 'The warehouse has 40,000 sq ft.'
+        self.assertIn('about:unsupported_number', issues(r, output))
 
     def test_blank_markup_unknown_numbers_and_missing_evidence_are_rejected(self):
         for text, reason in [('', 'empty'), ('<b>Warehouse</b>', 'markup_or_contact'),

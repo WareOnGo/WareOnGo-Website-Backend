@@ -3,6 +3,7 @@ import gallery from './websiteImageGallery.cjs';
 import prisma from '../models/prismaClient.js';
 import redisService from './redisService.js';
 import { readWarehouseQuery, warehouseQueries } from './warehouseListingQuery.js';
+import { warehouseContentUpdatedAt } from './warehouseCopy.js';
 
 // Blur coordinates to 2 decimal places (~1.1 km) — enough to place a listing
 // in its micro-market without revealing the exact plot.
@@ -15,8 +16,8 @@ class WarehouseService {
     const { filters, page, pageSize } = query;
     // Cache listing fields only. Approval/membership are re-read on every request.
     // v10 includes both spellings during the locality rename and the city merge.
-    // v11 adds the per-warehouse indexed flag.
-    const cacheKey = `warehouses:v11-indexed:page:${page}:size:${pageSize}:filters:${JSON.stringify(filters)}`;
+    // v12 includes AI-copy publication in the public content modification date.
+    const cacheKey = `warehouses:v12-content-date:page:${page}:size:${pageSize}:filters:${JSON.stringify(filters)}`;
 
     // Try to get data from Redis cache first
     if (!bypassCache) {
@@ -60,9 +61,8 @@ class WarehouseService {
         // Locality tags (String[]). Emitted raw — the frontend decides which
         // values are page-worthy (see src/loaders/locationLoader.ts).
         micromarket: Array.isArray(w.micromarket) ? w.micromarket : [],
-        // Prisma @updatedAt (status_updated_at) — exposed as updatedAt so the
-        // sitemap can emit honest <lastmod> values.
-        updatedAt: w.statusUpdatedAt,
+        // Sitemap freshness includes copy imported without editing source facts.
+        updatedAt: warehouseContentUpdatedAt(w.statusUpdatedAt, w.copyGeneratedAt),
         // false: leave the page out of the sitemap. Missing (older rows/fixtures) is indexed.
         indexed: w.indexed !== false,
         // Coordinates blurred to 2 decimals (~1.1 km) — micro-market without

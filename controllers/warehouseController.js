@@ -1,4 +1,4 @@
-import { publicWarehouseCopy } from '../services/warehouseCopy.js';
+import { publicWarehouseCopy, warehouseContentUpdatedAt } from '../services/warehouseCopy.js';
 import pipeline from '../services/imagePipelineRepository.cjs';
 import gallery from '../services/websiteImageGallery.cjs';
 import { requestCacheOptions } from '../utils/requestCacheOptions.js';
@@ -238,9 +238,8 @@ export async function getWarehouseById(req, res) {
       ldp_copy: publicWarehouseCopy(warehouse.ldp_copy),
       // false: the page renders with robots noindex,follow.
       indexed: warehouse.indexed !== false,
-      // Prisma @updatedAt (status_updated_at) — exposed as updatedAt so the
-      // frontend can emit honest sitemap <lastmod> and schema dateModified.
-      updatedAt: warehouse.statusUpdatedAt,
+      // Same content date as the list/sitemap, including offline copy imports.
+      updatedAt: warehouseContentUpdatedAt(warehouse.statusUpdatedAt, warehouse.ldp_copy?.generated_at),
       // googleLocation deliberately omitted — exact-pin URL is sensitive and
       // unused by the frontend (the map geocodes from the address instead).
       // Coordinates are rounded to 2 decimals (~1.1 km) so the micro-market is
