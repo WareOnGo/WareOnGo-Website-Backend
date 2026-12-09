@@ -1,5 +1,14 @@
 # Ad pages
 
+## December 2026 handover
+
+The city and micromarket readers accept optional `copy.introText`. Existing
+records round-trip unchanged, including those without this field. No database
+migration or reseeding is needed. Deploy these readers before the website and CMS
+editor so published intro text survives the public API. The main CMS Ad pages
+list now includes both existing content tables; their identities and public URLs
+remain unchanged. Inventory counts are still supplied by warehouse queries.
+
 The Bangalore campaign page at `/bangalore` uses the `AdPage` table. Editors
 manage it in the CMS under **Ad pages → Bangalore**. The existing page layout,
 contact forms, listing selection, size filters and map interactions stay in the

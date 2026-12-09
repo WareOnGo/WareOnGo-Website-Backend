@@ -29,6 +29,7 @@ export function micromarketAdChoices(markets, cities = []) {
 }
 export const MICROMARKET_AD_COPY_FIELDS = [
   { key: 'heroHeading', label: 'Main heading', section: 'hero', limit: 120 },
+  { key: 'introText', label: 'Intro text (optional)', section: 'hero', limit: 2000, multiline: true },
   { key: 'availableHeading', label: 'Available spaces heading', section: 'headings', limit: 160 },
   { key: 'locationsHeading', label: 'Map section heading', section: 'headings', limit: 100 },
   { key: 'areaHeading', label: 'Area guide heading', section: 'headings', limit: 120 },
@@ -47,7 +48,7 @@ export const MICROMARKET_AD_SCHEMA = {
     citySlug: { type: 'string', enum: ['bengaluru', ...Object.keys(AD_CITY_PAGES)], description: 'Inventory city. Hosur and Hyderabad use the same layout with their own city inventory.' },
     slug: { ...text(100), pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$', description: 'Inventory or configured group slug. Bangalore pages use /bangalore/{slug}; a city page uses its city slug and URL /{city}.' },
     name: text(120, 'Exact inventory micromarket name. Selected in the CMS, not changed by copy edits.'),
-    copy: object(Object.fromEntries(MICROMARKET_AD_COPY_FIELDS.map(field => [field.key, text(field.limit)]))),
+    copy: object(Object.fromEntries(MICROMARKET_AD_COPY_FIELDS.map(field => [field.key, field.key === 'introText' ? { ...text(field.limit), minLength: 0 } : text(field.limit)])), ['introText']),
     area: object({
       whereItIs: text(5000, 'Local geography and connectivity. **Bold emphasis** is supported.'),
       whoItSuits: text(5000, 'Businesses and uses suited to this micromarket. Omit it for a page with a single area card.'),

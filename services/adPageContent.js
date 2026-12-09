@@ -122,6 +122,8 @@ export function parseAdPage(value, { draft = false } = {}) {
   }
   if (![1, 2, 3].includes(value?.version) || value?.slug !== 'bangalore') fail('page', 'Unknown ad page or content version.');
   const page = read(upgrade(value), defaults, '');
+  // Optional on existing records so adopting CMS editing never changes live copy.
+  if (Object.hasOwn(value.copy ?? {}, 'introText')) page.copy.introText = read(value.copy.introText, '', 'copy.introText');
   for (const group of ['benefits', 'services', 'audiences']) {
     const actual = page[group].map(item => item.id).sort();
     const expected = defaults[group].map(item => item.id).sort();
