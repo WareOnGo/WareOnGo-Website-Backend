@@ -1,4 +1,4 @@
--- Dedicated experiment tables. Run transactionally; never prisma db push.
+-- Dedicated website build tables. Run transactionally; never prisma db push.
 CREATE TABLE public.wog_website_build_generations (
   id uuid PRIMARY KEY,
   created_at timestamptz NOT NULL DEFAULT now(),

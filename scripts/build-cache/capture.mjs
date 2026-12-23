@@ -6,21 +6,32 @@ import { DETAIL_SELECT, SPECIFICATIONS_SELECT, formatWarehouseListing, formatWar
 import { LOCATION_SELECT, deriveLocations } from '../../services/locationService.js';
 import { MICROMARKET_SELECT, deriveMicromarkets } from '../../services/micromarketService.js';
 import { readWarehouseQuery, warehouseQueries, warehouseWhere } from '../../services/warehouseListingQuery.js';
-import { sanitizeForJSON } from '../../utils/serialize.js';
-import { CMS_PATHS, SCHEMA_VERSION, IMAGE_POLICY, scopeKey, documentHash, validateDataset, validateEndpoint, parseScopeQuery, expiryAt } from './contract.mjs';
+import { BuildRejection, CMS_PATHS, SCHEMA_VERSION, IMAGE_POLICY, scopeKey, documentHash, validateDataset, validateEndpoint, parseScopeQuery, expiryAt } from './contract.mjs';
 
-// Measured static scopes are an explicit input. Unknown future scopes fail;
-// they never fall back to live inventory halfway through a build.
+// Include even empty type pages and localities below today's page threshold.
+// Every query still goes through the live SQL predicate, including aliases.
+export function discoverScopes(locations, markets) {
+  const scopes = [];
+  for (const [field, rows] of [['city', locations.data.cities], ['state', locations.data.states]]) {
+    for (const { name } of rows) {
+      const input = { [field]: name, locationMatch: 'exact' };
+      scopes.push(input, { ...input, warehouseType: 'PEB' }, { ...input, warehouseType: 'RCC' });
+    }
+  }
+  for (const { slug } of markets.data) scopes.push({ micromarket: slug });
+  return scopes;
+}
+
 export async function captureDataset(db, { apiBase, scopeQueries, maxAgeHours = 4 }) {
   const started = performance.now();
   const captureStartedAt = new Date().toISOString();
   expiryAt(captureStartedAt, maxAgeHours); // Reject bad policy before any source reads.
-  if (!Array.isArray(scopeQueries)) throw new Error('Expected an array of scope queries');
-  const parsedScopes = scopeQueries.map(parseScopeQuery);
+  if (scopeQueries !== undefined && !Array.isArray(scopeQueries)) throw new Error('Expected an array of scope queries');
+  const parsedScopes = scopeQueries?.map(parseScopeQuery);
   const endpoints = [];
   for (const path of CMS_PATHS) {
-    const response = await fetch(`${apiBase}${path}`, { headers: { 'Cache-Control': 'no-cache, no-store' }, signal: AbortSignal.timeout(30_000) });
-    if (!response.ok) throw new Error(`CMS capture failed: ${path} (${response.status})`);
+    const response = await fetch(`${apiBase}${path}`, { headers: { 'Cache-Control': 'no-cache, no-store' }, redirect: 'error', signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw new BuildRejection(`CMS capture failed: ${path} (${response.status})`);
     const payload = await response.json();
     validateEndpoint(path, payload);
     endpoints.push({ key: `endpoint${path}`, payload });
@@ -30,7 +41,7 @@ export async function captureDataset(db, { apiBase, scopeQueries, maxAgeHours = 
     await tx.$executeRaw`SET LOCAL statement_timeout = '60s'`;
     const [{ capturedAt }] = await tx.$queryRaw`SELECT transaction_timestamp() AS "capturedAt"`;
     const [{ count, maxId }] = await tx.$queryRaw`SELECT count(*)::int AS count, max(id)::int AS "maxId" FROM "Warehouse" WHERE visibility = true`;
-    if (!count || !maxId) throw new Error('Empty visible inventory; refusing generation');
+    if (!count || !maxId) throw new BuildRejection('Empty visible inventory. Refusing generation');
     const { rows: query } = warehouseQueries(readWarehouseQuery({ maxId }, 1, count));
     const listingRows = await tx.$queryRaw(query);
     const detailRows = await tx.warehouse.findMany({ where: { visibility: true, id: { lte: maxId } }, select: {
@@ -48,10 +59,11 @@ export async function captureDataset(db, { apiBase, scopeQueries, maxAgeHours = 
         specifications: formatWarehouseSpecifications(detail),
       } };
     });
-    documents.push({ key: 'endpoint/locations', payload: deriveLocations(await tx.warehouse.findMany({ where: { visibility: true }, select: LOCATION_SELECT })) });
-    documents.push({ key: 'endpoint/micromarkets', payload: deriveMicromarkets(await tx.warehouse.findMany({ where: { visibility: true }, select: MICROMARKET_SELECT })) });
+    const locations = deriveLocations(await tx.warehouse.findMany({ where: { visibility: true }, select: LOCATION_SELECT }));
+    const markets = deriveMicromarkets(await tx.warehouse.findMany({ where: { visibility: true }, select: MICROMARKET_SELECT }));
+    documents.push({ key: 'endpoint/locations', payload: locations }, { key: 'endpoint/micromarkets', payload: markets });
     const scopes = new Map();
-    for (const input of [{}, ...parsedScopes]) {
+    for (const input of [{}, ...(parsedScopes ?? discoverScopes(locations, markets))]) {
       const key = scopeKey(input);
       scopes.set(key, readWarehouseQuery({ ...input, maxId }).filters);
     }
@@ -67,10 +79,13 @@ export async function captureDataset(db, { apiBase, scopeQueries, maxAgeHours = 
     }
     return { documents, sourceCapturedAt: capturedAt.toISOString(), maxId, warehouseCount: count, scopeCount: scopes.size };
   }, { isolationLevel: 'RepeatableRead', timeout: 120_000, maxWait: 15_000 });
-  const clean = JSON.parse(JSON.stringify(sanitizeForJSON([...documents, ...endpoints])));
+  // Normalize a document at a time. One catalogue-sized UTF-16 string and
+  // a second deep copy of every field can exhaust a small backend worker.
+  const clean = [...documents, ...endpoints].map(doc => JSON.parse(JSON.stringify(doc,
+    (_key, value) => typeof value === 'bigint' ? value.toString() : value)));
   const manifest = {
     id: randomUUID(), schemaVersion: SCHEMA_VERSION, imagePolicy: IMAGE_POLICY, sort: 'id-desc',
-    purpose: 'local-vanilla-assessment', captureStartedAt, sourceCapturedAt,
+    purpose: parsedScopes ? 'local-vanilla-assessment' : 'website-build', captureStartedAt, sourceCapturedAt,
     captureFinishedAt: new Date().toISOString(),
     expiresAt: expiryAt(sourceCapturedAt, maxAgeHours),
     maxId, warehouseCount, scopeCount, documentCount: clean.length,

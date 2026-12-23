@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { before, after, test, mock } from 'node:test';
 import { once } from 'node:events';
+import { createHash } from 'node:crypto';
 import express from 'express';
 import { imageRow } from './helpers/websiteImageFixtures.js';
 
@@ -185,6 +186,103 @@ if (!value) {
     assert.deepEqual(await sourceHashes(), before);
   });
 
+  test('production refresh, authenticated export, withdrawal checks and expired-only cleanup', async t => {
+    const { createWebsiteBuildRouter } = await import('../routes/websiteBuildRoutes.js');
+    const { applySchema } = await import('../scripts/build-cache/store.mjs');
+    await db.$executeRawUnsafe('DROP TABLE IF EXISTS public.wog_website_build_documents, public.wog_website_build_generations');
+    await applySchema(db);
+    const alerts = [];
+    const local = express();
+    local.post('/alert', express.json(), (req, res) => { alerts.push(req.body); res.sendStatus(204); });
+    const receiver = local.listen(0, '127.0.0.1');
+    await once(receiver, 'listening');
+    t.after(async () => {
+      failure = undefined;
+      receiver.closeAllConnections();
+      await new Promise(resolve => receiver.close(resolve));
+      await db.$executeRawUnsafe('DROP TABLE IF EXISTS public.wog_website_build_documents, public.wog_website_build_generations');
+    });
+    const origin = 'http://127.0.0.1:' + receiver.address().port;
+    const read = 'r'.repeat(32), refresh = 's'.repeat(32);
+    local.use('/build', createWebsiteBuildRouter({ db, apiBase: base, readToken: read, refreshToken: refresh,
+      webhook: origin + '/alert' }));
+    const request = (path, token = read) => fetch(origin + '/build/' + path, {
+      method: path === 'refresh' ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + token },
+    });
+    for (const [path, credential] of [['refresh', read], ['snapshot', refresh], ['snapshot', ''], ['check/123', refresh]]) {
+      assert.equal((await request(path, credential)).status, 401);
+    }
+    assert.equal(alerts.length, 0);
+    assert.equal((await request('snapshot')).status, 503);
+    assert.equal((await request('check/123')).status, 400);
+    const runs = await Promise.all([request('refresh', refresh), request('refresh', refresh)]);
+    assert.deepEqual(runs.map(r => r.status).sort(), [200, 409]);
+    const { id, status } = await runs.find(r => r.ok).json();
+    assert.equal(status, 'ready');
+    const res = await request('snapshot');
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('Content-Encoding'), 'gzip');
+    assert.match(res.headers.get('Cache-Control'), /no-store/);
+    const json = await res.text();
+    assert.equal(createHash('sha256').update(json).digest('hex'), res.headers.get('X-Snapshot-SHA256'));
+    const plain = await fetch(origin + '/build/snapshot', {
+      headers: { Authorization: 'Bearer ' + read, 'Accept-Encoding': 'identity' },
+    });
+    assert.equal(plain.headers.get('Content-Encoding'), null);
+    assert.equal(plain.headers.get('X-Snapshot-SHA256'), res.headers.get('X-Snapshot-SHA256'));
+    assert.ok((await plain.text()) === json);
+    assert.doesNotMatch(json, /PRIVATE/);
+    const snapshot = JSON.parse(json);
+    validateDataset(snapshot);
+    assert.equal(snapshot.manifest.id, id);
+    assert.equal(Date.parse(snapshot.manifest.expiresAt) - Date.parse(snapshot.manifest.sourceCapturedAt), 30 * 3600_000);
+    const docs = new Map(snapshot.documents.map(d => [d.key, d.payload]));
+    for (const scope of [{ city: 'Bengaluru' }, { state: 'Karnataka' }, { micromarket: 'hoskote' },
+      { city: 'Mumbai', warehouseType: 'PEB' }, { city: 'Mumbai', warehouseType: 'RCC' }]) {
+      const input = { ...scope, locationMatch: 'exact' };
+      const live = await fetch(base + '/warehouses?pageSize=300&' + new URLSearchParams(input));
+      assert.deepEqual(docs.get(scopeKey(input)), (await live.json()).data.map(row => row.id));
+    }
+    const check = () => request('check/' + id);
+    assert.deepEqual(await (await check()).json(), { status: 'valid', id, sha256: snapshot.manifest.sha256 });
+    for (const [change, restore] of [
+      ['UPDATE "Warehouse" SET visibility=false WHERE id=1', 'UPDATE "Warehouse" SET visibility=true WHERE id=1'],
+      ['UPDATE "Warehouse" SET indexed=false WHERE id=2', 'UPDATE "Warehouse" SET indexed=true WHERE id=2'],
+      [`UPDATE labeled_warehouse_images SET "websiteDecision"='BLOCK' WHERE id=1`,
+        `UPDATE labeled_warehouse_images SET "websiteDecision"='ALLOW' WHERE id=1`],
+      [`UPDATE "Warehouse" SET media='{"images":[]}' WHERE id=2`,
+        `UPDATE "Warehouse" SET media=jsonb_build_object('images',jsonb_build_array((SELECT "imageUrl" FROM labeled_warehouse_images WHERE id=1))) WHERE id=2`],
+      ['ALTER TABLE labeled_warehouse_images RENAME TO unavailable', 'ALTER TABLE unavailable RENAME TO labeled_warehouse_images'],
+    ]) {
+      await db.$executeRawUnsafe(change);
+      try {
+        assert.equal((await check()).status, 503, change);
+        assert.equal((await request('snapshot')).status, 503, change);
+      } finally { await db.$executeRawUnsafe(restore); }
+      assert.equal((await check()).status, 200);
+    }
+    failure = 503;
+    assert.equal((await request('refresh', refresh)).status, 503);
+    failure = undefined;
+    assert.equal((await (await request('snapshot')).json()).manifest.id, id);
+    const next = await (await request('refresh', refresh)).json();
+    assert.notEqual(next.id, id);
+    assert.equal((await (await request('snapshot')).json()).manifest.id, next.id);
+    assert.equal((await check()).status, 200); // Valid builds survive rollover.
+    await db.$executeRaw`UPDATE public.wog_website_build_generations SET manifest =
+      jsonb_set(manifest, '{expiresAt}', '"2001-01-01T00:00:00.000Z"') WHERE id = ${id}::uuid`;
+    assert.equal((await check()).status, 503);
+    assert.equal((await request('refresh', refresh)).status, 200);
+    assert.equal((await request('check/' + next.id)).status, 200);
+    assert.deepEqual(await db.$queryRaw`SELECT key FROM public.wog_website_build_documents WHERE generation_id = ${id}::uuid`, []);
+    assert.equal(alerts.length, 13);
+    assert.match(JSON.stringify(alerts), /during refresh/);
+    assert.match(JSON.stringify(alerts), /photo no longer approved/);
+    assert.match(JSON.stringify(alerts), /warehouse hidden/);
+    assert.match(JSON.stringify(alerts), /database error P/);
+    assert.doesNotMatch(JSON.stringify(alerts), /PRIVATE|Bearer|http|postgres/i);
+  });
+
   test('concurrent approval and visibility changes cannot mix into a Repeatable Read capture', async () => {
     const before = await source();
     let changed = false;
@@ -219,6 +317,9 @@ if (!value) {
     assert.equal(next.documents.some(doc => doc.key === 'warehouse/2'), false);
     assert.deepEqual(next.documents.find(doc => doc.key === 'warehouse/1').payload.listing.images, []);
     assert.deepEqual(before.documents.find(doc => doc.key === 'warehouse/1').payload.listing.photos, [imageRow(1).imageUrl]);
+    const automatic = await captureDataset(db, { apiBase: base });
+    assert.deepEqual(automatic.documents.find(doc =>
+      doc.key === scopeKey({ city: 'New City', locationMatch: 'exact' }))?.payload, [999]);
   });
 
   test('CMS HTTP failures, malformed JSON and error-shaped 200 responses abort before database capture', async () => {

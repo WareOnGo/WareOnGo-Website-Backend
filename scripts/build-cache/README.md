@@ -1,19 +1,76 @@
-# Local SQL build read-model experiment
+# SQL snapshots for static website builds
 
-The `experiment/sql-build-cache-vanilla` branch contains a local assessment
-harness. Warehouse ordering remains descending ID with no photo-ranking
-buckets. Existing gallery approvals still apply.
+The website can reuse immutable PostgreSQL snapshots. Warehouse order stays
+descending by ID and existing gallery approvals apply. HTML still renders in
+full. The existing live API remains available to browsers.
 
-The SQL path now includes adversarial source-capture, publication, download and
-simulated daily-rollover tests. Scheduling on the existing 2 a.m. cron job
-and incremental HTML builds are deferred. See the
+## Opt-in integration
+
+Use the matching CMS and frontend branches with this backend. Start in an
+isolated environment. No schedule or database migration runs on server startup.
+
+1. Provision the two dedicated tables once by running [schema.sql](schema.sql)
+   inside one transaction as their owner. Skip creation if both tables already
+   have this schema. The backend role needs access to both tables with RLS
+   enabled. Keep browser roles and the frontend off the database.
+2. Configure distinct, randomly generated bearer secrets of at least 32
+   characters. Share `WEBSITE_BUILD_REFRESH_TOKEN` only with the CMS and
+   `WEBSITE_BUILD_READ_TOKEN` only with the trusted website build. Keep both
+   on the backend. Set `WEBSITE_BUILD_ALERT_WEBHOOK` to an HTTPS receiver for
+   JSON messages with a `text` field. Without it, failures go to stderr only.
+3. The CMS makes an authenticated `POST /maintenance/website-build/refresh`
+   before requesting a deployment in SQL mode. It waits for HTTP 200 and
+   a ready UUID. The same path handles nightly and manual publications. A
+   concurrent refresh on this process returns 409. Retry after it finishes.
+   The backend reads its published CMS endpoints over loopback, then takes a
+   read-only repeatable-read inventory snapshot. CMS reads occur before that
+   transaction, so edits during the capture window may land on the next run.
+4. The backend derives exact city, state, PEB, RCC and micromarket scopes
+   from current geography. Membership uses the same SQL predicates as search.
+   Unrequested scopes may be empty. A new filter family requires updating the
+   scope plan and frontend reader. The job publishes one complete generation
+   and prunes expired ones in the same transaction. A failed refresh leaves
+   the earlier generations intact. The lifetime is 30 hours, allowing a
+   six-hour margin on the daily schedule. Repeated builds never renew it.
+5. Seed and check a generation before enabling the frontend. With the read
+   credential, `GET /maintenance/website-build/snapshot` selects the newest
+   ready website generation by source time. Log-based experiment generations
+   are excluded. The backend verifies document counts, the canonical SHA-256,
+   version, gallery policy, expiry and current permissions. The response
+   includes `X-Snapshot-SHA256` over the decoded JSON bytes and supports gzip.
+   Keep tokens in the Authorization header. Do not cache these responses.
+6. The build checks `GET /maintenance/website-build/check/<uuid>` after
+   rendering. Both checks read current visibility, indexing and approved photo
+   membership from the primary database. New listings alone do not invalidate
+   a build. A hidden listing, indexing withdrawal, lost gallery membership,
+   missing variant, expired generation, database outage or invalid checksum
+   blocks publication. The final response must match both the pinned ID and
+   checksum. A newer generation may become ready during the build.
+
+On failure, check the stage and reason in backend logs, correct the source or
+connection problem, then refresh and rebuild. A webhook failure is logged
+separately. Monitor the existing CMS job and deployment status as well. A
+stopped scheduler or unreachable backend cannot send its own alert.
+The final check cannot withdraw an already deployed file or cover changes
+after the check. Urgent removals still need a fresh deployment and the
+existing media removal procedure. Independently authored CMS assets remain
+subject to CMS review.
+
+For rollback, set the frontend and CMS to `WEBSITE_BUILD_MODE=live` and
+rebuild. Disable the maintenance routes by unsetting both backend tokens
+after in-flight builds finish. No table drop is needed.
+
+## Local experiment harness
+
+The commands below reproduce the original live-versus-cached benchmark
+with explicitly recorded filters. The integrated path above skips the
+log step and needs no external snapshot adapter. See the
 [December 23 retest](../../../wareongo-website/docs/sql-build-cache-resync-2026-12-23.md)
 and [original validation](../../../wareongo-website/docs/sql-build-cache-validation.md).
 
 The industry term is an **application-maintained materialized read model**.
-Each immutable generation is a **build snapshot**. It is stored in PostgreSQL
-tables rather than a native materialized view because the image policy and
-public serialization already live in JavaScript.
+Each immutable generation is a **build snapshot**. The public serialization
+and photo selection code run in the same backend as the API.
 
 ## Data flow
 
@@ -150,32 +207,10 @@ filters use the backend's current alias and cross-city rules.
   them for the total. Dependency installation and initial image pulls are
   setup costs, not included in the two rendering timings. Record resource
   limits, dependency versions and whether image caches were cold.
-- This first assessment obtains scopes from the completed vanilla build.
-  Production must emit a scope plan from frontend route enumeration before
-  refresh. The log is an experiment input, not a proposed production dependency.
-  New or renamed scopes intentionally fail until included in the plan.
-- Inventory, images and aggregate data share a database snapshot. CMS responses
-  are captured immediately before it, so the whole dataset has a recorded
-  capture window rather than a cross-service transactional snapshot. The live
-  baseline may also observe source changes during its run; inspect parity
-  failures instead of automatically suppressing them.
-- Generations default to four hours; the daily-reuse assessment explicitly uses
-  a 30-hour lifetime. They are selected by UUID and never silently extend their
-  expiry. A server whose generation expires returns 503 for health and data;
-  metrics remain available. A build crossing expiry fails visibly.
-  There is no periodic schedule, automatic retention or latest-generation
-  pointer in this experiment. Rendered HTML is still rebuilt in full.
-- **This is not ready for production publication.** Reusing data requires
-  visibility/approval revocation handling and a publication freshness check,
-  plus failure alerts and cleanup. Expiry alone is not a revocation mechanism.
-  The local API adapter acknowledges the existing fresh-read wire contract
-  while identifying its pinned generation in a separate header; it is not a
-  public replacement for live inventory search.
-- Benchmark artifacts contain a private API hostname and are local previews.
-  Do not upload them as a production deployment. No Vercel deployment or
-  production backend change is part of this experiment. Production integration
-  must select the snapshot for generators and SSR while keeping browser search
-  on the live public API; it must not ship the benchmark's API URL override.
+- The log-based CLI remains available for historical comparisons. The HTTP
+  integration discovers its scopes directly from the capture.
+- These benchmark artifacts use a private API hostname and must stay local.
+  Use the frontend SQL build wrapper for deployable output.
 - Cleanup only containers and files created for this assessment. Cached
   generations can be removed explicitly by their UUID from
   `wog_website_build_generations` (documents cascade). Never delete other

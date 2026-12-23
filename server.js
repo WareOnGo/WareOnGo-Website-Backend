@@ -1,4 +1,5 @@
 import { createImageCacheRouter } from './routes/imageCacheRoutes.js';
+import { createWebsiteBuildRouter } from './routes/websiteBuildRoutes.js';
 import imageCacheWarehouses from './services/warehouseService.js';
 import express from 'express';
 import cors from 'cors';
@@ -85,6 +86,14 @@ app.use('/warehouses', warehouseRoutes);
 app.use('/cache', cacheRoutes);
 app.use('/maintenance/image-cache', createImageCacheRouter({ clearCache: () => imageCacheWarehouses.clearWarehouseCache() }));
 app.use('/maintenance/webp', createWebpRouter({ job: warehouseWebpJob, configured: webpConfigured }));
+if (process.env.WEBSITE_BUILD_READ_TOKEN || process.env.WEBSITE_BUILD_REFRESH_TOKEN) {
+  app.use('/maintenance/website-build', createWebsiteBuildRouter({
+    db: prisma, apiBase: `http://127.0.0.1:${PORT}`,
+    readToken: process.env.WEBSITE_BUILD_READ_TOKEN?.trim(),
+    refreshToken: process.env.WEBSITE_BUILD_REFRESH_TOKEN?.trim(),
+    webhook: process.env.WEBSITE_BUILD_ALERT_WEBHOOK,
+  }));
+}
 
 // Export the app for tests
 export default app;

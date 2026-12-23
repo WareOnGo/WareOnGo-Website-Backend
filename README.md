@@ -127,6 +127,12 @@ created there. Set `WEBSITE_CRM_ENABLED=false` to disable forwarding.
 Run `npm run test:crm` for isolated mapping, delivery and existing destination
 regressions. These tests mock outbound delivery and do not create live leads.
 
+## Website build snapshots
+
+The [SQL snapshot runbook](scripts/build-cache/README.md) covers the opt-in
+CMS refresh, build credentials, retention, failure notifications and final
+approval check. Browsers keep the public inventory API.
+
 ## Daily warehouse WebPs
 
 The existing Supabase 02:00 IST job still calls CMS `POST /api/deploy`. The CMS

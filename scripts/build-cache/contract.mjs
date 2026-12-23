@@ -5,6 +5,8 @@ import { readWarehouseQuery } from '../../services/warehouseListingQuery.js';
 // Version 3 includes published listing hubs, indexing and reviewed warehouse copy.
 export const SCHEMA_VERSION = 3;
 export const IMAGE_POLICY = gallery.POLICY_VERSION;
+// Only controlled, non-sensitive reasons may be sent to the failure webhook.
+export class BuildRejection extends Error {}
 export const CMS_PATHS = ['/blogs', '/legal-pages', '/careers-page', '/service-pages',
   '/ad-pages', '/ad-pages/micromarkets', '/micromarket-pages', '/location-pages', '/listing-hubs'];
 export const ENDPOINT_PATHS = [...CMS_PATHS, '/locations', '/micromarkets'];
@@ -63,7 +65,7 @@ export function validateManifest(manifest, now = Date.now()) {
   if (!Number.isFinite(now) || dates.some(value => !Number.isFinite(value))
     || dates[0] > dates[1] || dates[1] > dates[2] || dates[2] >= dates[3]
     || dates[2] > now + 60_000) throw new Error('Invalid generation capture times');
-  if (dates[3] <= now) throw new Error('Expired build generation');
+  if (dates[3] <= now) throw new BuildRejection('Expired build generation');
   if (manifest.sort !== 'id-desc') throw new Error('Only vanilla ID ordering is supported');
   if (!['warehouseCount', 'scopeCount', 'documentCount', 'maxId'].every(key => positiveInteger(manifest[key]))
     || manifest.maxId > 2147483647 || manifest.warehouseCount > manifest.maxId
@@ -86,7 +88,7 @@ export function validateDataset(dataset, now = Date.now()) {
   validateManifest(manifest, now);
   if (documents.some(doc => !object(doc) || typeof doc.key !== 'string' || !Object.hasOwn(doc, 'payload'))) throw new Error('Invalid build document');
   if (documents.length !== manifest.documentCount || new Set(documents.map(d => d.key)).size !== documents.length) throw new Error('Incomplete or duplicate documents');
-  if (documentHash(documents) !== manifest.sha256) throw new Error('Build generation checksum mismatch');
+  if (documentHash(documents) !== manifest.sha256) throw new BuildRejection('Build generation checksum mismatch');
   const rows = documents.filter(d => d.key.startsWith('warehouse/'));
   if (rows.some(({ payload }) => !object(payload) || !object(payload.listing) || !object(payload.detail) || !object(payload.specifications))) throw new Error('Invalid warehouse document');
   const ids = new Set(rows.map(d => d.payload.listing.id));

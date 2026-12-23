@@ -1,6 +1,6 @@
 import { readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { validateDataset, validateManifest, generationId, canonical } from './contract.mjs';
+import { BuildRejection, validateDataset, validateManifest, generationId, canonical } from './contract.mjs';
 
 export async function applySchema(db) {
   const sql = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
@@ -8,7 +8,7 @@ export async function applySchema(db) {
     for (const statement of sql.split('-- statement')) await tx.$executeRawUnsafe(statement);
   });
 }
-export async function persistDataset(db, dataset, { now = Date.now } = {}) {
+export async function persistDataset(db, dataset, { now = Date.now, pruneExpired = false } = {}) {
   validateDataset(dataset, now());
   const { manifest, documents } = dataset;
   // Readers cannot observe partially written generations, including on errors.
@@ -23,7 +23,20 @@ export async function persistDataset(db, dataset, { now = Date.now } = {}) {
     }
     validateManifest(manifest, now()); // A slow publication must not mark expired data ready.
     await tx.$executeRaw`UPDATE public.wog_website_build_generations SET ready_at = clock_timestamp() WHERE id = ${manifest.id}::uuid`;
+    if (pruneExpired) {
+      await tx.$executeRaw`DELETE FROM public.wog_website_build_generations
+        WHERE (manifest->>'expiresAt')::timestamptz <= clock_timestamp() AND id <> ${manifest.id}::uuid`;
+    }
   }, { timeout: 120_000, maxWait: 15_000 });
+}
+
+// A delayed older refresh must never displace a newer source snapshot.
+export async function latestGenerationId(db) {
+  const [row] = await db.$queryRaw`SELECT id FROM public.wog_website_build_generations
+    WHERE ready_at IS NOT NULL AND manifest->>'purpose' = 'website-build'
+    ORDER BY (manifest->>'sourceCapturedAt')::timestamptz DESC, ready_at DESC, id DESC LIMIT 1`;
+  if (!row) throw new BuildRejection('No completed website build generation');
+  return row.id;
 }
 export async function downloadDataset(db, requestedId, { now = Date.now } = {}) {
   const id = generationId(requestedId);
