@@ -126,7 +126,7 @@ class ImagePipelineRepository {
         return new Map(warehouses.map(w => [w.id, imagesForWarehouse(w, byUrl)]));
     }
 
-    async readWebsiteImages(ids) {
+    async readWebsiteImages(ids, { strict = false } = {}) {
         const galleries = new Map(ids.map(id => [id, []]));
         if (!ids.length) return galleries;
         try {
@@ -143,6 +143,8 @@ class ImagePipelineRepository {
             for (const row of rows) galleries.get(row.warehouseId)?.push(row);
             return new Map([...galleries].map(([id,images]) => [id,selectWebsiteImages(images)]));
         } catch (error) {
+            // Offline generations must not persist an outage as an empty gallery.
+            if (strict) throw error;
             console.error('Website image approvals unavailable; returning empty galleries', { code: error.code || error.name });
             return new Map(ids.map(id => [id, []]));
         }

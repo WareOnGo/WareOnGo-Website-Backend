@@ -1,14 +1,9 @@
+import { formatWarehouseListing } from './warehousePublicFields.js';
 import pipeline from './imagePipelineRepository.cjs';
 import gallery from './websiteImageGallery.cjs';
 import prisma from '../models/prismaClient.js';
 import redisService from './redisService.js';
 import { readWarehouseQuery, warehouseQueries } from './warehouseListingQuery.js';
-import { warehouseContentUpdatedAt } from './warehouseCopy.js';
-
-// Blur coordinates to 2 decimal places (~1.1 km) — enough to place a listing
-// in its micro-market without revealing the exact plot.
-const roundCoord = (value) =>
-  typeof value === 'number' ? Math.round(value * 100) / 100 : null;
 
 class WarehouseService {
   async getWarehouses(input = {}, requestedPage = 1, requestedSize = 10, { bypassCache = false } = {}) {
@@ -16,7 +11,7 @@ class WarehouseService {
     const { filters, page, pageSize } = query;
     // Cache listing fields only. Approval/membership are re-read on every request.
     // v10 includes both spellings during the locality rename and the city merge.
-    // v12 includes AI-copy publication in the public content modification date.
+    // v12 includes AI-copy publication in the content modification date.
     const cacheKey = `warehouses:v12-content-date:page:${page}:size:${pageSize}:filters:${JSON.stringify(filters)}`;
 
     // Try to get data from Redis cache first
@@ -42,37 +37,7 @@ class WarehouseService {
       prisma.$queryRaw(rows), prisma.$queryRaw(count),
     ], { isolationLevel: 'RepeatableRead' });
 
-    const formattedWarehouses = warehouses.map(w => {
-      return {
-        id: w.id,
-        address: w.address,
-        city: w.city,
-        state: w.state,
-        // Match Prisma's scalar-list decoding for older null array columns.
-        totalSpaceSqft: w.totalSpaceSqft ?? [],
-        clearHeightFt: w.clearHeightFt,
-        compliances: w.compliances,
-        otherSpecifications: w.otherSpecifications,
-        ratePerSqft: w.ratePerSqft,
-        warehouseType: w.warehouseType,
-        zone: w.zone,
-        numberOfDocks: w.numberOfDocks,
-        flooringType: w.flooringType,
-        // Locality tags (String[]). Emitted raw — the frontend decides which
-        // values are page-worthy (see src/loaders/locationLoader.ts).
-        micromarket: Array.isArray(w.micromarket) ? w.micromarket : [],
-        // Sitemap freshness includes copy imported without editing source facts.
-        updatedAt: warehouseContentUpdatedAt(w.statusUpdatedAt, w.copyGeneratedAt),
-        // false: leave the page out of the sitemap. Missing (older rows/fixtures) is indexed.
-        indexed: w.indexed !== false,
-        // Coordinates blurred to 2 decimals (~1.1 km) — micro-market without
-        // the exact plot.
-        latitude: roundCoord(w.warehouseData?.latitude),
-        longitude: roundCoord(w.warehouseData?.longitude),
-        fireNocAvailable: w.warehouseData?.fireNocAvailable,
-        fireSafetyMeasures: w.warehouseData?.fireSafetyMeasures,
-      };
-    });
+    const formattedWarehouses = warehouses.map(formatWarehouseListing);
 
     const totalPages = Math.ceil(totalWarehouses / pageSize);
 

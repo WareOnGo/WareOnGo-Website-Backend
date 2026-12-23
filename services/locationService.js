@@ -198,6 +198,48 @@ function attachNearbyStates(states) {
 const CACHE_KEY = 'locations:v6';
 const CACHE_TTL_SECONDS = 600;
 
+export const LOCATION_SELECT = {
+  id: true,
+  city: true,
+  state: true,
+  totalSpaceSqft: true,
+  ratePerSqft: true,
+  clearHeightFt: true,
+  numberOfDocks: true,
+  flooringType: true,
+  warehouseType: true,
+  compliances: true,
+  micromarket: true,
+  status: true,
+  availability: true,
+  warehouseData: { select: { fireNocAvailable: true } },
+};
+
+export function deriveLocations(rows) {
+  // fireNocAvailable lives on the related row; statsFor reads it flat, the
+  // same way micromarketService hands it over.
+  const listings = rows.map((r) => ({
+    ...r,
+    fireNocAvailable: r.warehouseData?.fireNocAvailable ?? null,
+  }));
+
+  // States first, so cities can name the state slug they nest under.
+  const states = group(listings, KINDS.STATE, new Map());
+  const stateSlugOf = new Map(states.map((s) => [s.name, s.slug]));
+  const cities = group(listings, KINDS.CITY, stateSlugOf);
+
+  attachPeers(cities, KINDS.CITY);
+  attachPeers(states, KINDS.STATE);
+  attachNearbyStates(states);
+  attachCityOverviews(cities, listings);
+
+  const payload = {
+    gates: { locationPageMinListings: LOCATION_PAGE_MIN_LISTINGS },
+    data: { cities, states },
+  };
+  return payload;
+}
+
 class LocationService {
   async getLocations({ bypassCache = false } = {}) {
     if (!bypassCache) {
@@ -211,45 +253,10 @@ class LocationService {
 
     const rows = await prisma.warehouse.findMany({
       where: { visibility: true },
-      select: {
-        id: true,
-        city: true,
-        state: true,
-        totalSpaceSqft: true,
-        ratePerSqft: true,
-        clearHeightFt: true,
-        numberOfDocks: true,
-        flooringType: true,
-        warehouseType: true,
-        compliances: true,
-        micromarket: true,
-        status: true,
-        availability: true,
-        warehouseData: { select: { fireNocAvailable: true } },
-      },
+      select: LOCATION_SELECT,
     });
 
-    // fireNocAvailable lives on the related row; statsFor reads it flat, the
-    // same way micromarketService hands it over.
-    const listings = rows.map((r) => ({
-      ...r,
-      fireNocAvailable: r.warehouseData?.fireNocAvailable ?? null,
-    }));
-
-    // States first, so cities can name the state slug they nest under.
-    const states = group(listings, KINDS.STATE, new Map());
-    const stateSlugOf = new Map(states.map((s) => [s.name, s.slug]));
-    const cities = group(listings, KINDS.CITY, stateSlugOf);
-
-    attachPeers(cities, KINDS.CITY);
-    attachPeers(states, KINDS.STATE);
-    attachNearbyStates(states);
-    attachCityOverviews(cities, listings);
-
-    const payload = {
-      gates: { locationPageMinListings: LOCATION_PAGE_MIN_LISTINGS },
-      data: { cities, states },
-    };
+    const payload = deriveLocations(rows);
 
     if (!bypassCache) {
       try {

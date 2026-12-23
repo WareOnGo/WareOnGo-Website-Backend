@@ -288,6 +288,151 @@ export function statsFor(rows) {
 const CACHE_KEY = 'micromarkets:v8';
 const CACHE_TTL_SECONDS = 600;
 
+export const MICROMARKET_SELECT = {
+  id: true,
+  city: true,
+  state: true,
+  micromarket: true,
+  totalSpaceSqft: true,
+  clearHeightFt: true,
+  compliances: true,
+  ratePerSqft: true,
+  warehouseType: true,
+  numberOfDocks: true,
+  flooringType: true,
+  warehouseData: { select: { fireNocAvailable: true } },
+};
+
+export function deriveMicromarkets(rows) {
+  const listings = rows.map((r) => ({ ...r, fireNocAvailable: r.warehouseData?.fireNocAvailable ?? null }));
+  const parentStates = parentStatesFor(listings);
+
+  // Cities allowed to host a micromarket page, mapped to their page slug.
+  const cityTotals = new Map();
+  for (const l of listings) {
+    const city = canonicalCity(l.city);
+    if (city) cityTotals.set(city, (cityTotals.get(city) ?? 0) + 1);
+  }
+  const hostCities = new Map();
+  for (const [city, total] of cityTotals) {
+    if (isRealCityName(city) && total >= PARENT_CITY_MIN_LISTINGS) hostCities.set(city, slugifyCity(city));
+  }
+
+  // Group by tag. Deduped per listing, so a row tagged with the same locality
+  // twice counts once.
+  const groups = new Map();
+  for (const l of listings) {
+    const tags = [
+      ...new Set(
+        (Array.isArray(l.micromarket) ? l.micromarket : [])
+          .map((m) => String(m).trim())
+          .filter(isNamedMicromarket),
+      ),
+    ];
+    const city = canonicalCity(l.city);
+    for (const name of tags) {
+      const slug = slugifyMicromarket(name);
+      if (!slug) continue;
+      // First spelling seen wins as the display name: the values are already
+      // properly cased, and title-casing would mangle "Alipur/Budhpur".
+      const entry = groups.get(slug) ?? { name, rows: [], cities: new Map() };
+      entry.rows.push(l);
+      if (city) entry.cities.set(city, (entry.cities.get(city) ?? 0) + 1);
+      groups.set(slug, entry);
+    }
+  }
+
+  const data = Array.from(groups.entries())
+    .map(([slug, entry]) => {
+      // Most listings wins, but only among cities that can host a page, so a
+      // micromarket whose top city is a junk value still nests under its
+      // next-best real one instead of losing its page.
+      const parent = Array.from(entry.cities.entries())
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .find(([city]) => hostCities.has(city));
+      const parentCity = parent?.[0] ?? null;
+      const parentState = parentStates.get(parentCity) ?? null;
+      const stats = statsFor(entry.rows);
+      return {
+        name: entry.name,
+        slug,
+        parentCity,
+        citySlug: parentCity ? hostCities.get(parentCity) : null,
+        parentState,
+        stateSlug: parentState ? slugifyMicromarket(parentState) : null,
+        /** Whether the site builds a page for this at all. */
+        hasPage: stats.listings >= MICROMARKET_MIN_LISTINGS && parentCity !== null
+          && !isRetiredListingHub(`/listings/city/${hostCities.get(parentCity)}/${slug}`),
+        /**
+         * Which warehouses belong to this micromarket, so the website renders
+         * its grid from this answer instead of re-matching tags to slugs. That
+         * matching is the last place the two could have disagreed: two
+         * spellings of one locality collapse to the same slug here, and a
+         * consumer comparing names would quietly drop one of them.
+         */
+        listingIds: entry.rows.map((r) => r.id),
+        ...stats,
+      };
+    })
+    .sort((a, b) => b.listings - a.listings || a.name.localeCompare(b.name));
+
+  /**
+   * The bars of each page's nearby-market chart: the busiest siblings under the
+   * same city, plus the micromarket itself, each at its own median rent.
+   *
+   * Computed here so the chart on a page and the number on the sibling's own
+   * page cannot disagree — they are the same field read twice. Same city only,
+   * deliberately: comparing Nelamangala against Chakan tells a reader nothing
+   * they can act on, whereas the belts they are also shortlisting do.
+   *
+   * A sibling with no parseable rent is dropped rather than drawn at zero, and
+   * a lone bar is no chart at all, so a micromarket with no priced siblings
+   * gets an empty list and the section hides itself downstream.
+   */
+  const PEER_CHART_MAX = 5;
+  const byCity = new Map();
+  for (const m of data) {
+    if (!m.hasPage || !m.citySlug) continue;
+    const list = byCity.get(m.citySlug) ?? [];
+    list.push(m);
+    byCity.set(m.citySlug, list);
+  }
+  for (const m of data) {
+    if (!m.hasPage || !m.citySlug || m.rent === null) {
+      m.peers = [];
+      continue;
+    }
+    const siblings = (byCity.get(m.citySlug) ?? [])
+      .filter((s) => s.slug !== m.slug && s.rent !== null)
+      .sort((a, b) => b.listings - a.listings || a.name.localeCompare(b.name))
+      .slice(0, PEER_CHART_MAX - 1);
+    // `path` travels with each bar so that a consumer never has to know which
+    // scope it is looking at to build a link. citySlug stays for the
+    // consumers that already read it.
+    const bar = (x, isSelf) => ({
+      name: x.name,
+      slug: x.slug,
+      citySlug: x.citySlug,
+      path: `/listings/city/${x.citySlug}/${x.slug}`,
+      medianRent: x.rent.median,
+      isSelf,
+    });
+    m.peers =
+      siblings.length === 0
+        ? []
+        : [...siblings.map((s) => bar(s, false)), bar(m, true)];
+  }
+
+  const payload = {
+    gates: {
+      micromarketMinListings: MICROMARKET_MIN_LISTINGS,
+      parentCityMinListings: PARENT_CITY_MIN_LISTINGS,
+    },
+    data,
+  };
+  return payload;
+}
+
 class MicromarketService {
   async getMicromarkets({ bypassCache = false } = {}) {
     if (!bypassCache) {
@@ -301,148 +446,10 @@ class MicromarketService {
 
     const rows = await prisma.warehouse.findMany({
       where: { visibility: true },
-      select: {
-        id: true,
-        city: true,
-        state: true,
-        micromarket: true,
-        totalSpaceSqft: true,
-        clearHeightFt: true,
-        compliances: true,
-        ratePerSqft: true,
-        warehouseType: true,
-        numberOfDocks: true,
-        flooringType: true,
-        warehouseData: { select: { fireNocAvailable: true } },
-      },
+      select: MICROMARKET_SELECT,
     });
 
-    const listings = rows.map((r) => ({ ...r, fireNocAvailable: r.warehouseData?.fireNocAvailable ?? null }));
-    const parentStates = parentStatesFor(listings);
-
-    // Cities allowed to host a micromarket page, mapped to their page slug.
-    const cityTotals = new Map();
-    for (const l of listings) {
-      const city = canonicalCity(l.city);
-      if (city) cityTotals.set(city, (cityTotals.get(city) ?? 0) + 1);
-    }
-    const hostCities = new Map();
-    for (const [city, total] of cityTotals) {
-      if (isRealCityName(city) && total >= PARENT_CITY_MIN_LISTINGS) hostCities.set(city, slugifyCity(city));
-    }
-
-    // Group by tag. Deduped per listing, so a row tagged with the same locality
-    // twice counts once.
-    const groups = new Map();
-    for (const l of listings) {
-      const tags = [
-        ...new Set(
-          (Array.isArray(l.micromarket) ? l.micromarket : [])
-            .map((m) => String(m).trim())
-            .filter(isNamedMicromarket),
-        ),
-      ];
-      const city = canonicalCity(l.city);
-      for (const name of tags) {
-        const slug = slugifyMicromarket(name);
-        if (!slug) continue;
-        // First spelling seen wins as the display name: the values are already
-        // properly cased, and title-casing would mangle "Alipur/Budhpur".
-        const entry = groups.get(slug) ?? { name, rows: [], cities: new Map() };
-        entry.rows.push(l);
-        if (city) entry.cities.set(city, (entry.cities.get(city) ?? 0) + 1);
-        groups.set(slug, entry);
-      }
-    }
-
-    const data = Array.from(groups.entries())
-      .map(([slug, entry]) => {
-        // Most listings wins, but only among cities that can host a page, so a
-        // micromarket whose top city is a junk value still nests under its
-        // next-best real one instead of losing its page.
-        const parent = Array.from(entry.cities.entries())
-          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-          .find(([city]) => hostCities.has(city));
-        const parentCity = parent?.[0] ?? null;
-        const parentState = parentStates.get(parentCity) ?? null;
-        const stats = statsFor(entry.rows);
-        return {
-          name: entry.name,
-          slug,
-          parentCity,
-          citySlug: parentCity ? hostCities.get(parentCity) : null,
-          parentState,
-          stateSlug: parentState ? slugifyMicromarket(parentState) : null,
-          /** Whether the site builds a page for this at all. */
-          hasPage: stats.listings >= MICROMARKET_MIN_LISTINGS && parentCity !== null
-            && !isRetiredListingHub(`/listings/city/${hostCities.get(parentCity)}/${slug}`),
-          /**
-           * Which warehouses belong to this micromarket, so the website renders
-           * its grid from this answer instead of re-matching tags to slugs. That
-           * matching is the last place the two could have disagreed: two
-           * spellings of one locality collapse to the same slug here, and a
-           * consumer comparing names would quietly drop one of them.
-           */
-          listingIds: entry.rows.map((r) => r.id),
-          ...stats,
-        };
-      })
-      .sort((a, b) => b.listings - a.listings || a.name.localeCompare(b.name));
-
-    /**
-     * The bars of each page's nearby-market chart: the busiest siblings under the
-     * same city, plus the micromarket itself, each at its own median rent.
-     *
-     * Computed here so the chart on a page and the number on the sibling's own
-     * page cannot disagree — they are the same field read twice. Same city only,
-     * deliberately: comparing Nelamangala against Chakan tells a reader nothing
-     * they can act on, whereas the belts they are also shortlisting do.
-     *
-     * A sibling with no parseable rent is dropped rather than drawn at zero, and
-     * a lone bar is no chart at all, so a micromarket with no priced siblings
-     * gets an empty list and the section hides itself downstream.
-     */
-    const PEER_CHART_MAX = 5;
-    const byCity = new Map();
-    for (const m of data) {
-      if (!m.hasPage || !m.citySlug) continue;
-      const list = byCity.get(m.citySlug) ?? [];
-      list.push(m);
-      byCity.set(m.citySlug, list);
-    }
-    for (const m of data) {
-      if (!m.hasPage || !m.citySlug || m.rent === null) {
-        m.peers = [];
-        continue;
-      }
-      const siblings = (byCity.get(m.citySlug) ?? [])
-        .filter((s) => s.slug !== m.slug && s.rent !== null)
-        .sort((a, b) => b.listings - a.listings || a.name.localeCompare(b.name))
-        .slice(0, PEER_CHART_MAX - 1);
-      // `path` travels with each bar so that a consumer never has to know which
-      // scope it is looking at to build a link. citySlug stays for the
-      // consumers that already read it.
-      const bar = (x, isSelf) => ({
-        name: x.name,
-        slug: x.slug,
-        citySlug: x.citySlug,
-        path: `/listings/city/${x.citySlug}/${x.slug}`,
-        medianRent: x.rent.median,
-        isSelf,
-      });
-      m.peers =
-        siblings.length === 0
-          ? []
-          : [...siblings.map((s) => bar(s, false)), bar(m, true)];
-    }
-
-    const payload = {
-      gates: {
-        micromarketMinListings: MICROMARKET_MIN_LISTINGS,
-        parentCityMinListings: PARENT_CITY_MIN_LISTINGS,
-      },
-      data,
-    };
+    const payload = deriveMicromarkets(rows);
 
     if (!bypassCache) {
       try {

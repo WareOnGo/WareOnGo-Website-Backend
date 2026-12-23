@@ -1,4 +1,4 @@
-import { publicWarehouseCopy, warehouseContentUpdatedAt } from '../services/warehouseCopy.js';
+import { DETAIL_SELECT, SPECIFICATIONS_SELECT, formatWarehouseDetail, formatWarehouseSpecifications } from '../services/warehousePublicFields.js';
 import pipeline from '../services/imagePipelineRepository.cjs';
 import gallery from '../services/websiteImageGallery.cjs';
 import { requestCacheOptions } from '../utils/requestCacheOptions.js';
@@ -6,11 +6,6 @@ import prisma from '../models/prismaClient.js';
 import { sanitizeForJSON } from '../utils/serialize.js';
 import warehouseService from '../services/warehouseService.js';
 import { WarehouseQueryError } from '../services/warehouseListingQuery.js';
-
-// Blur coordinates to 2 decimal places (~1.1 km) — enough to place a listing
-// in its micro-market without revealing the exact plot.
-const roundCoord = (value) =>
-  typeof value === 'number' ? Math.round(value * 100) / 100 : null;
 
 export async function getWarehouses(req, res) {
   try {
@@ -84,70 +79,14 @@ export async function getWarehouseSpecifications(req, res) {
         id: warehouseId,
         visibility: true,
       },
-      select: {
-        id: true,
-        // Site
-        land_parcel_size: true,
-        builtup_area: true,
-        carpet_area: true,
-        setbackArea: true,
-        distance_from_highway: true,
-        nearest_transport: true,
-        ccRoads: true,
-        wallAndSecurityRoom: true,
-        // Structure
-        plinthHeightFt: true,
-        centreHeight: true,
-        flooringType: true,
-        floorStrengthPerSqm: true,
-        // Docking
-        gateSizeFt: true,
-        dockApronLengthFt: true,
-        dockDimension: true,
-        dockPlatformType: true,
-        canopyType: true,
-        otherDockingSpecs: true,
-        // Utilities & interiors
-        ventilationType: true,
-        ventilationAirChangesPerDay: true,
-        insulationPresent: true,
-        insulationType: true,
-        lightingDetails: true,
-        washroom_count: true,
-        // Fire & compliance
-        fire_exits: true,
-        fire_compliance_cert_type: true,
-        // Verification badge
-        wogVerified: true,
-        // Related spec table (1:1) — same whitelist principle; latitude,
-        // longitude and embedding are deliberately not selected.
-        warehouseData: {
-          select: {
-            fireNocAvailable: true,
-            fireSafetyMeasures: true,
-            landType: true,
-            approachRoadWidth: true,
-            dimensions: true,
-            parkingDockingSpace: true,
-            pollutionZone: true,
-            powerKva: true,
-            vaastuCompliance: true,
-          },
-        },
-      },
+      select: SPECIFICATIONS_SELECT,
     });
 
     if (!warehouse) {
       return res.status(404).json({ error: 'Warehouse not found' });
     }
 
-    const { warehouseData, ...warehouseSpecs } = warehouse;
-
-    // Flatten the 1:1 relation into one specifications object.
-    const response = {
-      ...warehouseSpecs,
-      ...(warehouseData ?? {}),
-    };
+    const response = formatWarehouseSpecifications(warehouse);
 
     res.status(200).json(sanitizeForJSON(response));
   } catch (error) {
@@ -182,33 +121,7 @@ export async function getWarehouseById(req, res) {
         id: warehouseId,
         visibility: true
       },
-      select: {
-        id: true,
-        address: true,
-        numberOfDocks: true,
-        totalSpaceSqft: true,
-        clearHeightFt: true,
-        city: true,
-        state: true,
-        postalCode: true,
-        warehouseType: true,
-        zone: true,
-        compliances: true,
-        otherSpecifications: true,
-        ratePerSqft: true,
-        createdAt: true,
-        statusUpdatedAt: true,
-        indexed: true,
-        ldp_copy: true,
-        warehouseData: {
-          select: {
-            fireNocAvailable: true,
-            fireSafetyMeasures: true,
-            latitude: true,
-            longitude: true,
-          }
-        }
-      }
+      select: DETAIL_SELECT
     });
 
     // Handle warehouse not found or not visible
@@ -219,36 +132,7 @@ export async function getWarehouseById(req, res) {
     const imageMap = await new pipeline.ImagePipelineRepository(prisma).readWebsiteImages([warehouse.id]);
 
     // Format response with parsed photos and related data (excluding contact info for privacy)
-    const response = {
-      id: warehouse.id,
-      address: warehouse.address,
-      numberOfDocks: warehouse.numberOfDocks,
-      totalSpaceSqft: warehouse.totalSpaceSqft,
-      clearHeightFt: warehouse.clearHeightFt,
-      city: warehouse.city,
-      state: warehouse.state,
-      postalCode: warehouse.postalCode,
-      ...gallery.publicImageFields(imageMap.get(warehouse.id)),
-      warehouseType: warehouse.warehouseType,
-      zone: warehouse.zone,
-      compliances: warehouse.compliances,
-      otherSpecifications: warehouse.otherSpecifications,
-      ratePerSqft: warehouse.ratePerSqft,
-      createdAt: warehouse.createdAt,
-      ldp_copy: publicWarehouseCopy(warehouse.ldp_copy),
-      // false: the page renders with robots noindex,follow.
-      indexed: warehouse.indexed !== false,
-      // Same content date as the list/sitemap, including offline copy imports.
-      updatedAt: warehouseContentUpdatedAt(warehouse.statusUpdatedAt, warehouse.ldp_copy?.generated_at),
-      // googleLocation deliberately omitted — exact-pin URL is sensitive and
-      // unused by the frontend (the map geocodes from the address instead).
-      // Coordinates are rounded to 2 decimals (~1.1 km) so the micro-market is
-      // conveyed without exposing the exact plot.
-      latitude: roundCoord(warehouse.warehouseData?.latitude),
-      longitude: roundCoord(warehouse.warehouseData?.longitude),
-      fireNocAvailable: warehouse.warehouseData?.fireNocAvailable || null,
-      fireSafetyMeasures: warehouse.warehouseData?.fireSafetyMeasures || null
-    };
+    const response = formatWarehouseDetail(warehouse, imageMap.get(warehouse.id));
 
     res.set('X-Wareongo-Image-Policy', gallery.POLICY_VERSION);
     res.set('Cache-Control', 'no-cache');
