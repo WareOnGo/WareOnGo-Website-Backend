@@ -5,6 +5,7 @@ import { readWarehouseQuery } from '../../services/warehouseListingQuery.js';
 // Version 3 includes published listing hubs, indexing and reviewed warehouse copy.
 export const SCHEMA_VERSION = 3;
 export const IMAGE_POLICY = gallery.POLICY_VERSION;
+export const WEBSITE_BUILD_HOURS = 30;
 // Only controlled, non-sensitive reasons may be sent to the failure webhook.
 export class BuildRejection extends Error {}
 export const CMS_PATHS = ['/blogs', '/legal-pages', '/careers-page', '/service-pages',
@@ -66,6 +67,9 @@ export function validateManifest(manifest, now = Date.now()) {
     || dates[0] > dates[1] || dates[1] > dates[2] || dates[2] >= dates[3]
     || dates[2] > now + 60_000) throw new Error('Invalid generation capture times');
   if (dates[3] <= now) throw new BuildRejection('Expired build generation');
+  if (manifest.purpose === 'website-build' && dates[3] - dates[1] > WEBSITE_BUILD_HOURS * 3600_000) {
+    throw new BuildRejection('Website snapshot lifetime exceeds policy');
+  }
   if (manifest.sort !== 'id-desc') throw new Error('Only vanilla ID ordering is supported');
   if (!['warehouseCount', 'scopeCount', 'documentCount', 'maxId'].every(key => positiveInteger(manifest[key]))
     || manifest.maxId > 2147483647 || manifest.warehouseCount > manifest.maxId
@@ -80,6 +84,12 @@ export function validateEndpoint(path, payload) {
   } else if (path === '/locations') {
     if (!object(payload.data) || !Array.isArray(payload.data.cities) || !Array.isArray(payload.data.states)) throw new Error(`Invalid endpoint payload ${path}`);
   } else if (!Array.isArray(payload.data)) throw new Error(`Invalid endpoint payload ${path}`);
+  // Mirrors the website's mandatory blog collection. An empty successful
+  // response would otherwise replace the last usable snapshot for every build.
+  if (path === '/blogs' && (!payload.data.length || payload.data.some(blog =>
+    !blog?.slug || !Array.isArray(blog.blocks) || !Array.isArray(blog.faqs)))) {
+    throw new BuildRejection('Missing or incomplete published blogs');
+  }
 }
 
 export function validateDataset(dataset, now = Date.now()) {

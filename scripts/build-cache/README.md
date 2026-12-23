@@ -34,18 +34,22 @@ isolated environment. No schedule or database migration runs on server startup.
    six-hour margin on the daily schedule. Repeated builds never renew it.
 5. Seed and check a generation before enabling the frontend. With the read
    credential, `GET /maintenance/website-build/snapshot` selects the newest
-   ready website generation by source time. Log-based experiment generations
+   ready website generation by the time the CMS capture started, measured on
+   the database clock. A slow refresh on another replica cannot win by
+   finishing later. Log-based experiment generations
    are excluded. The backend verifies document counts, the canonical SHA-256,
    version, gallery policy, expiry and current permissions. The response
    includes `X-Snapshot-SHA256` over the decoded JSON bytes and supports gzip.
    Keep tokens in the Authorization header. Do not cache these responses.
 6. The build checks `GET /maintenance/website-build/check/<uuid>` after
    rendering. Both checks read current visibility, indexing and approved photo
-   membership from the primary database. New listings alone do not invalidate
-   a build. A hidden listing, indexing withdrawal, lost gallery membership,
+   membership from the primary database. New listings and changes to which
+   eight approved images rank highest leave a safe build valid. A hidden
+   listing, indexing withdrawal, lost gallery membership,
    missing variant, expired generation, database outage or invalid checksum
    blocks publication. The final response must match both the pinned ID and
-   checksum. A newer generation may become ready during the build.
+   checksum. If a newer generation is ready, its published CMS documents
+   must match. This prevents an older build from restoring withdrawn pages.
 
 On failure, check the stage and reason in backend logs, correct the source or
 connection problem, then refresh and rebuild. A webhook failure is logged

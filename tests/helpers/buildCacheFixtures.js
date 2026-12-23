@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ENDPOINT_PATHS, SCHEMA_VERSION, IMAGE_POLICY, documentHash, scopeKey, expiryAt } from '../../scripts/build-cache/contract.mjs';
 
 export function endpointPayload(path) {
+  if (path === '/blogs') return { data: [{ slug: 'fixture', blocks: [], faqs: [] }] };
   if (path === '/locations') return { data: { cities: [], states: [] } };
   if (path === '/careers-page') return { data: {} };
   return { data: [] };

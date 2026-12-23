@@ -38,6 +38,12 @@ function candidate(row, order) {
         cover: a.coverSuitable === true && overview && Math.min(a.sourceWidth, a.sourceHeight * 16 / 9) >= 640 };
 }
 
+// A pinned gallery only needs to verify continuing permission. New, better
+// photos may have displaced an approved image from the current eight.
+function approvedWebsiteImages(rows) {
+    return rows.map(candidate).filter(Boolean).map(publicImage);
+}
+
 // Approval is a hard gate; photographic quality controls only eligible images.
 // Existing scene labels drive the split. The new model's scene cannot relabel
 // an image or turn a document into a gallery photo.
@@ -92,4 +98,4 @@ function publicImageFields(selected = []) {
         imageQuality: selected.map(image => Object.fromEntries(QUALITY_FIELDS.map(key => [key, image[key] ?? null]))) };
 }
 
-module.exports = { POLICY_VERSION, selectWebsiteImages, publicImageFields };
+module.exports = { POLICY_VERSION, selectWebsiteImages, approvedWebsiteImages, publicImageFields };

@@ -30,11 +30,12 @@ export async function persistDataset(db, dataset, { now = Date.now, pruneExpired
   }, { timeout: 120_000, maxWait: 15_000 });
 }
 
-// A delayed older refresh must never displace a newer source snapshot.
+// Order from the first CMS read. A slow earlier request might start its
+// inventory transaction and finish persistence after a later publication.
 export async function latestGenerationId(db) {
   const [row] = await db.$queryRaw`SELECT id FROM public.wog_website_build_generations
     WHERE ready_at IS NOT NULL AND manifest->>'purpose' = 'website-build'
-    ORDER BY (manifest->>'sourceCapturedAt')::timestamptz DESC, ready_at DESC, id DESC LIMIT 1`;
+    ORDER BY (manifest->>'captureStartedAt')::timestamptz DESC, ready_at DESC, id DESC LIMIT 1`;
   if (!row) throw new BuildRejection('No completed website build generation');
   return row.id;
 }

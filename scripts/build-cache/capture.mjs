@@ -24,10 +24,14 @@ export function discoverScopes(locations, markets) {
 
 export async function captureDataset(db, { apiBase, scopeQueries, maxAgeHours = 4 }) {
   const started = performance.now();
-  const captureStartedAt = new Date().toISOString();
-  expiryAt(captureStartedAt, maxAgeHours); // Reject bad policy before any source reads.
+  const startedAt = new Date().toISOString();
+  expiryAt(startedAt, maxAgeHours); // Reject bad policy before any source reads.
   if (scopeQueries !== undefined && !Array.isArray(scopeQueries)) throw new Error('Expected an array of scope queries');
   const parsedScopes = scopeQueries?.map(parseScopeQuery);
+  // Use one database clock across backend replicas. The CMS reads happen
+  // before the inventory transaction, which can start much later on a slow run.
+  const captureStartedAt = parsedScopes ? startedAt
+    : (await db.$queryRaw`SELECT clock_timestamp() AS started`)[0].started.toISOString();
   const endpoints = [];
   for (const path of CMS_PATHS) {
     const response = await fetch(`${apiBase}${path}`, { headers: { 'Cache-Control': 'no-cache, no-store' }, redirect: 'error', signal: AbortSignal.timeout(30_000) });

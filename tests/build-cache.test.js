@@ -40,6 +40,11 @@ test('invalid manifest fields, capture clocks and endpoint shapes fail even with
     ['bad identity', d => d.manifest.id = 'not-a-uuid'],
     ['missing capture time', d => delete d.manifest.sourceCapturedAt],
     ['invalid capture time', d => d.manifest.captureStartedAt = 'tomorrow'],
+    ['extended website lifetime', d => {
+      d.manifest.purpose = 'website-build';
+      d.manifest.expiresAt = expiryAt(d.manifest.sourceCapturedAt, 31);
+    }],
+    ['empty mandatory blog collection', d => d.documents.find(x => x.key === 'endpoint/blogs').payload.data = []],
     ['inverted capture window', d => d.manifest.captureStartedAt = d.manifest.expiresAt],
     ['future capture', d => d.manifest.captureFinishedAt = new Date(Date.now() + 120000).toISOString()],
     ['expiry before capture completes', d => d.manifest.expiresAt = d.manifest.captureStartedAt],

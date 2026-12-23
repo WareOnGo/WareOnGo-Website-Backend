@@ -21,7 +21,7 @@ if (!value) {
     import('../controllers/warehouseController.js'), import('../scripts/build-cache/capture.mjs'),
     import('../scripts/build-cache/contract.mjs'), import('./helpers/buildCacheFixtures.js'),
   ]);
-  let server, base, failure;
+  let server, base, failure, withdrawHub = false;
   const queries = ['', 'city=Bangalore&locationMatch=exact', 'city=Mumbai', 'city=Bangalore&city=Mumbai',
     'city=Missing&locationMatch=exact', 'state=Karnataka&locationMatch=exact', 'warehouseType=PEB,RCC',
     'city=Bengaluru&micromarket=hoskote', 'micromarket=hoskote', 'micromarket=sikandarabad', 'micromarket=secunderabad',
@@ -99,11 +99,12 @@ if (!value) {
     const app = express();
     for (const route of CMS_PATHS) app.get(route, (_req, res) => {
       if (failure && route === '/blogs') {
+        if (failure === 'empty') return res.json({ data: [] });
         if (failure === 'json') return res.type('json').send('broken JSON');
         if (failure === 'shape') return res.json({ error: 'upstream failure' });
         return res.status(failure).json({ error: 'upstream failure' });
       }
-      res.json(route === '/listing-hubs' ? { data: [hub] } : endpointPayload(route));
+      res.json(route === '/listing-hubs' && !withdrawHub ? { data: [hub] } : endpointPayload(route));
     });
     app.get('/warehouses', controller.getWarehouses);
     app.get('/warehouses/:id/specifications', controller.getWarehouseSpecifications);
@@ -204,6 +205,10 @@ if (!value) {
     });
     const origin = 'http://127.0.0.1:' + receiver.address().port;
     const read = 'r'.repeat(32), refresh = 's'.repeat(32);
+    local.use('/misconfigured', createWebsiteBuildRouter({ db, apiBase: base, refreshToken: refresh }));
+    assert.equal((await fetch(origin + '/misconfigured/refresh', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + refresh },
+    })).status, 503);
     local.use('/build', createWebsiteBuildRouter({ db, apiBase: base, readToken: read, refreshToken: refresh,
       webhook: origin + '/alert' }));
     const request = (path, token = read) => fetch(origin + '/build/' + path, {
@@ -245,6 +250,27 @@ if (!value) {
     }
     const check = () => request('check/' + id);
     assert.deepEqual(await (await check()).json(), { status: 'valid', id, sha256: snapshot.manifest.sha256 });
+    // Eight new approvals can displace a still-approved photo from the
+    // current selection. The pinned page is safe until permission is lost.
+    const added = Array.from({ length: 8 }, (_, i) => imageRow(101 + i));
+    const original = imageRow(1).imageUrl;
+    try {
+      for (const row of added) {
+        await db.$executeRaw`INSERT INTO labeled_warehouse_images (id, "warehouseId", "imageUrl", classification,
+          "webpUrl", "websiteStatus", "websiteDecision", "websiteQualityTier", "websiteAssessedAt", "websiteAssessment")
+          VALUES (${row.id}, 2, ${row.imageUrl}, ${row.classification}, ${row.webpUrl}, ${row.websiteStatus},
+            ${row.websiteDecision}, ${row.websiteQualityTier}, now(), ${JSON.stringify(row.websiteAssessment)}::jsonb)`;
+      }
+      const images = [...added.map(row => row.imageUrl), original];
+      await db.$executeRaw`UPDATE "Warehouse" SET media = ${JSON.stringify({ images })}::jsonb WHERE id=2`;
+      const live = await (await fetch(base + '/warehouses/2', { headers: { 'Cache-Control': 'no-store' } })).json();
+      assert.equal(live.images.length, 8);
+      assert.equal(live.photos.includes(original), false);
+      assert.equal((await check()).status, 200, 'approved photo pushed past position eight');
+    } finally {
+      await db.$executeRaw`UPDATE "Warehouse" SET media = ${JSON.stringify({ images: [original] })}::jsonb WHERE id=2`;
+      await db.$executeRaw`DELETE FROM labeled_warehouse_images WHERE id BETWEEN 101 AND 108`;
+    }
     for (const [change, restore] of [
       ['UPDATE "Warehouse" SET visibility=false WHERE id=1', 'UPDATE "Warehouse" SET visibility=true WHERE id=1'],
       ['UPDATE "Warehouse" SET indexed=false WHERE id=2', 'UPDATE "Warehouse" SET indexed=true WHERE id=2'],
@@ -281,6 +307,20 @@ if (!value) {
     assert.match(JSON.stringify(alerts), /warehouse hidden/);
     assert.match(JSON.stringify(alerts), /database error P/);
     assert.doesNotMatch(JSON.stringify(alerts), /PRIVATE|Bearer|http|postgres/i);
+
+    // An older build must not restore a hub withdrawn in a newer publication.
+    withdrawHub = true;
+    try {
+      const newer = await (await request('refresh', refresh)).json();
+      assert.equal((await request('check/' + newer.id)).status, 200);
+      assert.equal((await request('check/' + next.id)).status, 503, 'superseded CMS content');
+      // Simulate a slower replica which had already started reading old CMS
+      // content, then reached inventory and finished after the newer replica.
+      await db.$executeRaw`UPDATE public.wog_website_build_generations
+        SET manifest = jsonb_set(manifest, '{captureStartedAt}', '"2020-01-01T00:00:00.000Z"')
+        WHERE id = ${newer.id}::uuid`;
+      assert.notEqual((await (await request('snapshot')).json()).manifest.id, newer.id);
+    } finally { withdrawHub = false; }
   });
 
   test('concurrent approval and visibility changes cannot mix into a Repeatable Read capture', async () => {
@@ -326,7 +366,7 @@ if (!value) {
     let transactions = 0;
     const noDb = { $transaction() { transactions++; throw new Error('Unexpected database access'); } };
     try {
-      for (failure of [429, 500, 'json', 'shape']) {
+      for (failure of [429, 500, 'json', 'shape', 'empty']) {
         await assert.rejects(captureDataset(noDb, { apiBase: base, scopeQueries: queries }));
       }
     } finally { failure = undefined; }

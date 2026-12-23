@@ -4,7 +4,7 @@ import { createGzip } from 'node:zlib';
 import { buffer } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
 import { captureDataset } from '../scripts/build-cache/capture.mjs';
-import { BuildRejection, generationId } from '../scripts/build-cache/contract.mjs';
+import { BuildRejection, generationId, WEBSITE_BUILD_HOURS } from '../scripts/build-cache/contract.mjs';
 import { downloadDataset, latestGenerationId, persistDataset } from '../scripts/build-cache/store.mjs';
 import { assertPublishable } from '../scripts/build-cache/publication.mjs';
 
@@ -63,16 +63,17 @@ export function createWebsiteBuildRouter({ db, apiBase, readToken, refreshToken,
   let refreshing = false;
   router.use((_req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
-    if (readToken && readToken === refreshToken) return res.sendStatus(503);
+    // Never acknowledge a refresh when no builder can read the result.
+    if (!readToken || readToken.length < 32 || readToken === refreshToken) return res.sendStatus(503);
     next();
   });
   router.post('/refresh', authorize(refreshToken), async (_req, res) => {
     // A second CMS publication must not accept a snapshot that started before
-    // its edits. Concurrent replicas are ordered by SQL source capture time.
+    // its edits. Concurrent replicas are ordered by CMS capture start time.
     if (refreshing) return res.sendStatus(409);
     refreshing = true;
     try {
-      const dataset = await captureDataset(db, { apiBase, maxAgeHours: 30 });
+      const dataset = await captureDataset(db, { apiBase, maxAgeHours: WEBSITE_BUILD_HOURS });
       await persistDataset(db, dataset, { pruneExpired: true });
       const { id, expiresAt, warehouseCount, scopeCount } = dataset.manifest;
       console.log('[website-build] ready', { id, warehouseCount, scopeCount });

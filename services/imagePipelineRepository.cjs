@@ -1,6 +1,6 @@
 const { randomUUID } = require('node:crypto');
 const { imageUrls, imagesForWarehouse } = require('./imageContract.cjs');
-const { selectWebsiteImages } = require('./websiteImageGallery.cjs');
+const { selectWebsiteImages, approvedWebsiteImages } = require('./websiteImageGallery.cjs');
 
 const STAGES = new Set(['label', 'document', 'webp']);
 const MAX_ATTEMPTS = 5;
@@ -127,6 +127,14 @@ class ImagePipelineRepository {
     }
 
     async readWebsiteImages(ids, { strict = false } = {}) {
+        return this.#readGalleries(ids, selectWebsiteImages, strict);
+    }
+
+    async readWebsiteApprovals(ids) {
+        return this.#readGalleries(ids, approvedWebsiteImages, true);
+    }
+
+    async #readGalleries(ids, select, strict) {
         const galleries = new Map(ids.map(id => [id, []]));
         if (!ids.length) return galleries;
         try {
@@ -141,7 +149,7 @@ class ImagePipelineRepository {
               WHERE w.visibility = true AND w.id IN (SELECT value::int FROM jsonb_array_elements_text($1::jsonb))
               ORDER BY w.id, u.ord`, JSON.stringify(ids));
             for (const row of rows) galleries.get(row.warehouseId)?.push(row);
-            return new Map([...galleries].map(([id,images]) => [id,selectWebsiteImages(images)]));
+            return new Map([...galleries].map(([id,images]) => [id,select(images)]));
         } catch (error) {
             // Offline generations must not persist an outage as an empty gallery.
             if (strict) throw error;
